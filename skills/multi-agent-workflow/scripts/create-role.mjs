@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import fs from 'node:fs';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { isMainModule } from './lib/entry.mjs';
 import {
   formatTarget,
   loadCapabilities,
@@ -298,8 +298,7 @@ export async function runCreateRole(argv = process.argv.slice(2), env = process.
   throw new Error('Missing action: specify --list, --apply or --delete.');
 }
 
-const isDirectExecution =
-  process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
+const isDirectExecution = isMainModule(import.meta.url);
 
 if (isDirectExecution) {
   runCreateRole().catch((error) => {
