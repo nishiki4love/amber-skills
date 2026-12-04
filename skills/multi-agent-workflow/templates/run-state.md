@@ -1,39 +1,39 @@
-# 运行状态：{{RUN_ID}}
+# Run State: {{RUN_ID}}
 
-本文件与 `SPEC.md` 同处仓库外部运行目录，由总协调员独占维护，不提交到 Git。上下文压缩、会话中断或切换会话后，先读本文件并按 SKILL.md「恢复与对账」核对实际状态，再决定下一步。
+This file sits with `SPEC.md` in the run directory outside the repository, is maintained exclusively by the coordinator and is never committed to Git. After context compaction, session interruption or a session switch, read this file first and reconcile the actual state per "Recovery and Reconciliation" in SKILL.md before deciding the next step.
 
-## 概要（保持最新）
+## Summary (keep current)
 
-- 仓库：`{{REPO_NAME}}`（主检出目录 `{{MAIN_WORKTREE}}`）
-- 协调员线程：`{{COORDINATOR_THREAD}}`
-- 派发起点：分支 `{{DISPATCH_BRANCH}}` @ `{{DISPATCH_SHA}}`（T3 子 worktree 从协调员线程当前提交检出）
-- 合入目标分支：`{{BASE_BRANCH}}`
-- SPEC：`{{SPEC_PATH}}`（批准状态：待批准）
-- 创建时间：{{CREATED_AT}}
+- Repository: `{{REPO_NAME}}` (main checkout `{{MAIN_WORKTREE}}`)
+- Coordinator thread: `{{COORDINATOR_THREAD}}`
+- Dispatch origin: branch `{{DISPATCH_BRANCH}}` @ `{{DISPATCH_SHA}}` (T3 child worktrees are checked out from the coordinator thread's current commit)
+- Merge target branch: `{{BASE_BRANCH}}`
+- SPEC: `{{SPEC_PATH}}` (approval status: pending)
+- Created: {{CREATED_AT}}
 
-## 泳道
+## Lanes
 
-每次 `delegate_task` 返回、收到完成通知、发出修复消息或复审后立即更新对应行。`审查轮次` 与 `交接次数` 是熔断计数的唯一依据（审查最多 3 轮，无人工介入时交接最多 4 次）。
+Update the matching row immediately after every `delegate_task` return, completion notification, repair message or re-review. `Review round` and `Handoffs` are the only basis for circuit-breaker counts (at most 3 review rounds, at most 4 handoffs without human intervention).
 
-| 泳道 | 角色 / 模型 | taskId | childThreadId | 会话 link | worktreePath | 分支 | 最新 head | 审查轮次 | 交接次数 | 状态 |
+| Lane | Role / model | taskId | childThreadId | Session link | worktreePath | Branch | Latest head | Review round | Handoffs | Status |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 
-状态取值：`运行中`、`待审查`、`修复中`、`已通过`、`已合入`、`已回收`、`已取消`、`熔断待裁决`。
+Status values: `Running`, `In review`, `Repairing`, `Passed`, `Merged`, `Reclaimed`, `Cancelled`, `Tripped, awaiting decision`.
 
-## 用户批准记录
+## User Approvals
 
-记录用户原话与它覆盖的具体动作，一次批准只覆盖写明的动作与目标。
+Record the user's exact words and the specific actions they cover; one approval covers only the actions and targets stated.
 
-| 时间 | 用户原话 | 覆盖的动作 | 目标（分支 / head / 路径） |
+| Time | User's words | Actions covered | Target (branch / head / path) |
 | --- | --- | --- | --- |
 
-## 待回收清单
+## Pending Cleanup
 
-由 `scripts/cleanup-worktrees.mjs` 预演生成，用户批准后执行 `--apply`，结果回填本表。
+Generated from a `scripts/cleanup-worktrees.mjs` dry run; run `--apply` after user approval and fill the results back into this table.
 
-| worktree 路径 | 分支 | head | 合入证据 | 批准 | 结果 |
+| Worktree path | Branch | Head | Merge evidence | Approved | Result |
 | --- | --- | --- | --- | --- | --- |
 
-## 日志
+## Log
 
-只追加不改写，每行时间用同一条命令里的 `date '+%F %T'` 取得，不手写时间。
+Append-only, never rewritten. Take each line's time from `date '+%F %T'` in the same command; never write times by hand.

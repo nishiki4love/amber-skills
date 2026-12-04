@@ -1,53 +1,53 @@
 ---
 name: multi-agent-workflow
-description: 在 T3 Code 中配置团队角色和模型，协调 Worktree 委派、独立审查与收件箱交付。适用于团队配置或明确要求 T3 团队协作的任务。
+description: Configure team roles and models in T3 Code, and coordinate worktree delegation, independent review and inbox-style delivery. Use for team configuration or for tasks that explicitly ask for T3 team collaboration.
 ---
 
 # Multi-Agent Workflow
 
-处理团队配置、T3 委派与独立审查，以及已有运行的恢复和汇报。单人实现、普通代码审查和一般进度询问按原任务执行。当前主会话默认承担 `defaults.coordinatorRoleId` 的职责。仅在用户明确要求新开顶层会话时，用 `t3_thread_launch` 的 `modelSelection` 指定协调模型。
+Handles team configuration, T3 delegation with independent review, and resuming and reporting on existing runs. Solo implementation, ordinary code review and general progress questions proceed as the original task. The current main session takes on the `defaults.coordinatorRoleId` role by default. Only when the user explicitly asks for a new top-level session, use `modelSelection` on `t3_thread_launch` to pick the coordinator model.
 
-正文的核心规则优先于 Skill 内的旧示例、角色模板和参考文件。用户授权、项目约束与 T3 运行时限制适用于每次操作。
+The core rules in this file take precedence over older examples, role templates and reference files inside the Skill. User authorization, project constraints and T3 runtime limits apply to every action.
 
-## 配置与能力
+## Configuration and Capabilities
 
-- 配置按顺序取首个存在的文件。先读项目 `.multi-agent-workflow/team.json`，再读用户全局 `$MULTI_AGENT_WORKFLOW_HOME/team.json`（默认 `~/.config/multi-agent-workflow/team.json`），最后读[内置配置](config/team.default.json)。用 `node <skill-dir>/scripts/init.mjs --inspect --json` 检查生效配置和能力。角色目录优先看配置同目录生成的 `roles.md`。[内置角色目录](references/roles.md)可用于查看默认角色和请求体示例，实际模型与权限以生效配置为准。
-- 用户要求初始化、调整模型、管理角色，或项目尚未生成配置时，读[配置与维护](references/operations.md#配置与维护)。`<skill-dir>` 指本 Skill 所在目录（如项目内 `.agents/skills/multi-agent-workflow` 或用户级 `~/.agents/skills/multi-agent-workflow`），脚本均在目标项目根目录执行。配置作用域按用户意图选择。
-- 每个线程首次委派前调用一次 `orchestrator_capabilities`。报错或用户更换 Provider 时重新核对。具备 `delegate_task` 与 shell 时运行完整编排。`delegate_task`、`orchestrator_capabilities` 等 T3 工具可能延迟加载，未出现在工具列表时先按运行时方式加载（如 ToolSearch）并实际调用一次，仍不可用才判定缺少能力。请求体写法见[角色目录示例](references/roles.md#3-delegate_task-标准调用示例)。确认缺少必要能力时进入聊天模式，提供执行计划和代码建议供用户手动执行。
-- 按角色 `description`、`kind` 和 `permissions` 匹配任务。读写实现优先选匹配的专职角色，否则用默认 `executor`。按 `targets` 绑定 Provider、模型和 `options`，并行时在模型池内均衡。首选不可用、未登录或触达限额时，只在用户授权和运行时允许的范围内按 `fallbacks` 显式切换并记录原因。不得切换到 `providers.disabled` 中的 Provider。
+- Configuration uses the first file that exists, in this order: the project `.multi-agent-workflow/team.json`, then the user-global `$MULTI_AGENT_WORKFLOW_HOME/team.json` (default `~/.config/multi-agent-workflow/team.json`), then the [built-in config](config/team.default.json). Run `node <skill-dir>/scripts/init.mjs --inspect --json` to check the effective config and capabilities. For the role catalog, prefer the generated `roles.md` next to the active config. The [built-in role catalog](references/roles.md) shows the default roles and sample payloads; the effective config is authoritative for actual models and permissions.
+- When the user asks to initialize, change models or manage roles, or the project has no config yet, read [Configuration and Maintenance](references/operations.md#configuration-and-maintenance). `<skill-dir>` is the directory containing this Skill (for example `.agents/skills/multi-agent-workflow` inside a project or `~/.agents/skills/multi-agent-workflow` at user level). All scripts run from the target project root. Choose the config scope from the user's intent.
+- Call `orchestrator_capabilities` once per thread before the first delegation. Check again after an error or when the user changes Provider. Run the full orchestration when `delegate_task` and a shell are available. T3 tools such as `delegate_task` and `orchestrator_capabilities` may be lazy-loaded: if they are missing from the tool list, load them the way the runtime expects (for example ToolSearch) and actually call one; only conclude a capability is missing if it still fails. See the [role catalog example](references/roles.md#3-delegate_task-standard-call-examples) for the payload format. Once a required capability is confirmed missing, switch to chat mode and provide an execution plan and code suggestions for the user to run manually.
+- Match tasks to roles by `description`, `kind` and `permissions`. For read-write implementation, prefer a matching specialist role, otherwise use the default `executor`. Bind Provider, model and `options` from `targets`, and balance across the model pool when running in parallel. When the preferred target is unavailable, signed out or rate-limited, switch explicitly along `fallbacks` only within the bounds of user authorization and what the runtime allows, and record the reason. Never switch to a Provider listed in `providers.disabled`.
 
-## 权限与熔断
+## Permissions and Circuit Breakers
 
-- 修改 `.env*`、执行或修改数据、数据库或配置迁移、改动 CI/CD、安装或升级依赖、`git push`、合入主分支、删除资源、产生费用或变更付费订阅，须先取得覆盖具体动作和目标的明确批准。机密只通过 `request_secret` 获取。
-- 子角色只按简报执行并向协调员交付，禁止反向派发。默认 `Depth ≤ 1`，子角色不得再委派。深度 2 仅在上级规则允许且简报明确放行时适用。
-- 每条任务或泳道最多审查 3 轮，无人工介入时最多交接 4 次。实现派发、审查、修复消息、替补与复审均计交接。触达上限暂停自动流转，登记已收到的结果并提交人工裁决。第 3 轮仍未通过时停止自动修复和复审。用户取消或打断的任务，经确认后才可重派。
-- 异步任务遵循 T3 返回的 `next`。禁止轮询 `task_status`、使用 `sleep` 或定时器。无其他独立工作时结束当前回合，等待系统通知。
+- Modifying `.env*`, running or changing data, database or config migrations, changing CI/CD, installing or upgrading dependencies, `git push`, merging into the main branch, deleting resources, incurring costs or changing paid subscriptions all require explicit approval that covers the specific action and target. Obtain secrets only through `request_secret`.
+- Child roles execute only what the brief says and deliver back to the coordinator; they never dispatch work in reverse. Default is `Depth ≤ 1`: child roles must not delegate further. Depth 2 applies only when higher-level rules allow it and the brief explicitly permits it.
+- Each task or lane gets at most 3 review rounds and, without human intervention, at most 4 handoffs. Implementation dispatch, review, repair messages, replacements and re-reviews all count as handoffs. When a limit is hit, pause automatic flow, record the results received so far and escalate for a human decision. If round 3 still fails, stop automatic repair and re-review. Tasks the user cancelled or interrupted may be re-dispatched only after confirmation.
+- Async tasks follow the `next` returned by T3. Never poll `task_status`, use `sleep` or timers. If there is no other independent work, end the current turn and wait for the system notification.
 
-## 方案、状态与泳道
+## Plan, State and Lanes
 
-1. 拆分前读取项目约定和契约，提取强制验收命令、模块边界、安全与工程不变量、预览启动方式。缺少工程文档时查项目清单。复杂根因或安全架构问题先做只读分析。
-2. 单文件且不超过 10 行的极小改动由协调员直接实现并验证。其他实现先用 `node <skill-dir>/scripts/run-state.mjs --init <run-id> --base <目标分支>` 建立仓库外部运行目录，按[状态模板](templates/run-state.md)维护 `STATE.md`。默认目录为 `~/.config/multi-agent-workflow/runs/<repo-name>/<run-id>/`，可用 `MULTI_AGENT_WORKFLOW_HOME` 指定配置根目录。新需求使用新 run-id。
-3. 协调员在同目录独占维护 `SPEC.md` 和 `STATE.md`，两者均不入 Git。`SPEC.md` 写明功能目标、涉及文件、文档与界面文案同步范围、风险和验证计划。提交方案后暂停，等待用户明确批准再写功能代码或派发读写实现。
-4. 获批后按互不重叠的文件范围（`Owned Paths`）拆分读写泳道，用 `Forbidden Paths` 列明其余路径与外部 `SPEC.md`。公共类型、API 契约、依赖和构建测试配置先串行合入基线，再启动依赖它们的泳道。遇到同文件冲突，取消后启动的任务，等先启动任务合入后再基于新基线重派。
-5. `STATE.md` 是运行状态和熔断计数的唯一台账。每次派发、收取完成结果、发送修复、复审、合入和回收后立即更新。记录角色与模型、`taskId`、`childThreadId`、原样 `link`、`worktreePath`、分支、最新 head、审查轮次和交接次数。首次派发计 1 次交接。记录用户批准的动作和目标，日志只追加，用 `date` 取得时间。
+1. Before splitting work, read project conventions and contracts and extract the mandatory acceptance commands, module boundaries, security and engineering invariants, and how to start a preview. If engineering docs are missing, look at the project manifest. For complex root causes or security architecture questions, do a read-only analysis first.
+2. Tiny changes to a single file of no more than 10 lines are implemented and verified by the coordinator directly. For any other implementation, first run `node <skill-dir>/scripts/run-state.mjs --init <run-id> --base <target-branch>` to create a run directory outside the repository, and maintain `STATE.md` from the [state template](templates/run-state.md). The default directory is `~/.config/multi-agent-workflow/runs/<repo-name>/<run-id>/`; `MULTI_AGENT_WORKFLOW_HOME` overrides the config root. Use a new run-id for each new requirement.
+3. The coordinator exclusively maintains `SPEC.md` and `STATE.md` in that directory; neither goes into Git. `SPEC.md` states the feature goal, files involved, scope of doc and UI copy updates, risks and the verification plan. After submitting the plan, pause and wait for explicit user approval before writing feature code or dispatching read-write implementation.
+4. Once approved, split read-write lanes by non-overlapping file scopes (`Owned Paths`), and use `Forbidden Paths` to list all other paths plus the external `SPEC.md`. Shared types, API contracts, dependencies and build or test config are merged serially into the baseline first, before starting lanes that depend on them. On a same-file conflict, cancel the task that started later, and re-dispatch it on the new baseline after the earlier task merges.
+5. `STATE.md` is the single ledger for run state and circuit-breaker counters. Update it immediately after every dispatch, completion pickup, repair message, re-review, merge and cleanup. Record role and model, `taskId`, `childThreadId`, the verbatim `link`, `worktreePath`, branch, latest head, review round and handoff count. The first dispatch counts as 1 handoff. Record actions and targets the user approved. The log is append-only, with timestamps from `date`.
 
-### 恢复与对账
+### Recovery and Reconciliation
 
-继续已有运行、上下文压缩或切换会话后，派发前按[恢复与对账](references/operations.md#恢复与对账)核对 `STATE.md`、子会话与 Git。对账后再决定收取、审查或回收，仍在运行的泳道不重派。
+When continuing an existing run, after context compaction or after switching sessions, reconcile `STATE.md`, child sessions and Git per [Recovery and Reconciliation](references/operations.md#recovery-and-reconciliation) before dispatching. Decide on pickup, review or cleanup only after reconciling; never re-dispatch a lane that is still running.
 
-## 交接、审查与修复
+## Handoff, Review and Repair
 
-- 每次交接使用[七字段简报](templates/handoff-brief.md)，按[契约规范](references/contracts.md)选角色模板。简报写明目标、路径边界、角色 `checklist`、可核对的完成条件和实际验证证据。涉及预览时写明独立端口与启动命令。
-- 简报传递外部 `SPEC.md` 的绝对路径和对应章节。沙箱无法读取时，在背景中内联对应章节的关键摘要。执行者动工前只读查阅，必须偏离时立即停止并报告协调员。审查者以相同内容核对目标、文件范围、风险缓解和验证计划。
-- 用角色 `delegateRole` 填写 `delegate_task.role`，将 Provider、模型与动态选项冻结到 `target`，并使用语义化且唯一的 `clientRequestId`。读写任务固定 `isolation: "worktree"`、`mode: "async"`。只读任务按角色配置选 `shared` 或 `worktree`，在简报中指明要核查的 Worktree 与 head。
-- `requiresReview: true` 角色的核心、安全敏感及关键交付必须交给 `reviewRole`（未指定时用 `defaults.defaultReviewRoleId`）独立只读审查。其他交付按适用门禁核对是否需要审查。每次审查或复审发起全新的 `delegate_task`。复审写明上轮被审 head、阻塞项和新 head，范围为上轮阻塞项及两次 head 之间的 diff。
-- 对定位明确且不超过 10 行的小修，协调员在原泳道的 Worktree 和分支上修复、提交并复跑门禁。实质性修复按[修复简报](templates/repair-followup.md)，在 T3 允许时用 `t3_thread_send` 发回原执行者的 `childThreadId`，在原分支交回新 head。工具返回新 `taskId` 时更新台账。审查仍由独立角色完成。
-- 仅在原执行者无法继续且获准继续该泳道时派替补读写任务，例如子会话报错或触达限额。替补必须从被审 head 接续，具体见[替补执行者](references/operations.md#替补执行者)。超时、限额及其他异常按[故障熔断与恢复手册](references/guardrails.md)处理，以上述权限和计数为准。
+- Every handoff uses the [seven-field brief](templates/handoff-brief.md), with the role template chosen per the [contract spec](references/contracts.md). The brief states the goal, path boundaries, the role `checklist`, checkable done criteria and actual verification evidence. When a preview is involved, state the dedicated port and start command.
+- The brief passes the absolute path of the external `SPEC.md` and the relevant sections. When the sandbox cannot read it, inline a key summary of those sections in the context field. Executors read it read-only before starting, and must stop and report to the coordinator immediately if they need to deviate. Reviewers check the goal, file scope, risk mitigations and verification plan against the same content.
+- Fill `delegate_task.role` from the role's `delegateRole`, freeze Provider, model and dynamic options into `target`, and use a semantic, unique `clientRequestId`. Read-write tasks always use `isolation: "worktree"` and `mode: "async"`. Read-only tasks pick `shared` or `worktree` from the role config, and the brief names the worktree and head to inspect.
+- Core, security-sensitive and key deliveries from roles with `requiresReview: true` must get an independent read-only review from `reviewRole` (or `defaults.defaultReviewRoleId` when unset). Other deliveries are checked against the applicable gates to decide whether they need review. Every review or re-review starts a fresh `delegate_task`. A re-review states the previously reviewed head, the blockers and the new head, and its scope is the previous blockers plus the diff between the two heads.
+- For well-located fixes of no more than 10 lines, the coordinator fixes, commits and re-runs gates on the original lane's worktree and branch. Substantive fixes follow the [repair brief](templates/repair-followup.md) and, where T3 allows, are sent with `t3_thread_send` to the original executor's `childThreadId`, which returns a new head on the original branch. Update the ledger when the tool returns a new `taskId`. Review is still done by an independent role.
+- Dispatch a replacement read-write task only when the original executor cannot continue and continuing the lane is approved, for example when the child session errors or hits a rate limit. The replacement must continue from the reviewed head; see [Replacement Executor](references/operations.md#replacement-executor). Handle timeouts, rate limits and other failures per the [failure circuit breaker and recovery runbook](references/guardrails.md), subject to the permissions and counters above.
 
-## 验收、汇报与回收
+## Acceptance, Reporting and Cleanup
 
-- 验收以简报「完成条件」为准。核对对应 Worktree 的实际命令和退出状态、测试输出原样最后 20 行、适用的预览证据和必需的审查 `PASS`。涉及 Web、HTTP 或 UI 时，按[隔离与 QA](references/guardrails.md)使用独立端口验证，遵守项目启动方式与 T3 预览权限，验证后关闭自建标签页并停止临时服务。
-- 功能验收通过后，由协调员对照 `SPEC.md` 和实现同步受影响的 `README.md`、`CHANGELOG.md` 与 UI、CLI 文案。没有 `CHANGELOG.md` 时依项目约定处理。大范围文案在业务泳道合入后另开无冲突泳道并审查。涉及代码或界面文案时复跑项目门禁。
-- 按[PR 与合入流程](references/guardrails.md)在授权范围内处理交付。依 T3 规则链接相关 PR，需跟进时使用 `watch_pull_request`。报告实测结果与子会话原样 `link`。
-- 收件箱报告使用 **已完成（Done）**、**等待中（Waiting / Needs approval）**、**失败与阻塞（Failed / Blocked）**。Done 只列满足全部完成条件的任务与已同步的文档或文案。等待中列审批、熔断和待回收项。失败与阻塞列实际报错、环节和下一步修复方案。
-- 仅在确认合入后回收泳道。结算无后续任务且无排队消息的子会话，按[合入后回收](references/operations.md#合入后回收)预演、报批并执行。保留被跳过项及原因。周期任务或跨机协作按[对应 T3 操作](references/guardrails.md)处理。
+- Acceptance is measured against the brief's "Done criteria". Check the actual commands and exit status in the corresponding worktree, the last 20 lines of test output verbatim, applicable preview evidence and any required review `PASS`. For Web, HTTP or UI work, verify on a dedicated port per [Isolation and QA](references/guardrails.md), respect the project's start method and T3 preview permissions, and after verifying close the tabs you opened and stop temporary servers.
+- Once the feature passes acceptance, the coordinator compares `SPEC.md` against the implementation and updates the affected `README.md`, `CHANGELOG.md` and UI or CLI copy. Without a `CHANGELOG.md`, follow project conventions. Large copy changes get a separate conflict-free lane with review after the feature lanes merge. Re-run project gates whenever code or UI copy changes.
+- Handle delivery within the authorized scope per the [PR and merge flow](references/guardrails.md). Link related PRs per T3 rules, and use `watch_pull_request` when follow-up is needed. Report measured results and the verbatim child session `link`.
+- Inbox reports use **Done**, **Waiting / Needs approval** and **Failed / Blocked**. Done lists only tasks that meet all done criteria and the docs or copy already updated. Waiting lists approvals, circuit-breaker trips and pending cleanups. Failed / Blocked lists the actual error, the stage and the next repair step.
+- Clean up a lane only after its merge is confirmed. Settle child sessions with no follow-up tasks and no queued messages, then dry-run, request approval and execute per [Post-Merge Cleanup](references/operations.md#post-merge-cleanup). Keep skipped items along with the reasons. Handle recurring tasks or cross-machine collaboration through the [corresponding T3 operations](references/guardrails.md).

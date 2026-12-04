@@ -70,24 +70,24 @@ export function parseCreateRoleArgs(argv) {
 }
 
 function printHelp() {
-  console.log(`multi-agent-workflow create-role  新增、更新、查看或删除自定义团队角色
+  console.log(`multi-agent-workflow create-role  Add, update, list or delete custom team roles
 
-用法:
-  node <skill-dir>/scripts/create-role.mjs <操作> [选项]
+Usage:
+  node <skill-dir>/scripts/create-role.mjs <action> [options]
 
-操作:
-  --list                                    列出当前生效团队的所有角色
-  --apply <file|-> [--update]               从 JSON 文件或 stdin("-") 新增角色，--update 覆盖同 ID 角色
-  --delete <roleId> [--force]               删除指定角色（默认保护 coordinator）
+Actions:
+  --list                                    List all roles in the effective team
+  --apply <file|-> [--update]               Add a role from a JSON file or stdin ("-"); --update replaces the role with the same ID
+  --delete <roleId> [--force]               Delete the given role (coordinator is protected by default)
 
-选项:
-  --scaffold-contract                       配合 --apply，在 .multi-agent-workflow/contracts/ 生成专属契约模板
-  --scope <project|global>                  配置作用域（默认 project）
-  --cwd <dir>                               目标项目目录
-  --capabilities <file>                     从指定 JSON 文件读取 T3 capabilities
-  --no-sync-skill-roles                     不同步更新 skill 目录内 references/roles.md
-  --json                                    JSON 输出
-  -h, --help                                显示帮助信息
+Options:
+  --scaffold-contract                       With --apply, generate a dedicated contract template in .multi-agent-workflow/contracts/
+  --scope <project|global>                  Config scope (default project)
+  --cwd <dir>                               Target project directory
+  --capabilities <file>                     Read T3 capabilities from the given JSON file
+  --no-sync-skill-roles                     Do not sync references/roles.md in the skill directory
+  --json                                    Print results as JSON
+  -h, --help                                Show help
 `);
 }
 
@@ -126,7 +126,7 @@ export function upsertRoleInConfig(config, rawRole, { update = false, capabiliti
   const roleValidation = validateRole(normalizedRole, { capabilities, allRoleIds });
   if (!roleValidation.valid) {
     throw new Error(
-      `角色配置校验失败:\n${roleValidation.errors.map((e) => `  - ${e}`).join('\n')}`,
+      `Role config validation failed:\n${roleValidation.errors.map((e) => `  - ${e}`).join('\n')}`,
     );
   }
 
@@ -154,7 +154,7 @@ export function upsertRoleInConfig(config, rawRole, { update = false, capabiliti
   const teamValidation = validateTeamConfig(nextConfig, { capabilities });
   if (!teamValidation.valid) {
     throw new Error(
-      `更新后的团队配置校验失败:\n${teamValidation.errors.map((e) => `  - ${e}`).join('\n')}`,
+      `Updated team config validation failed:\n${teamValidation.errors.map((e) => `  - ${e}`).join('\n')}`,
     );
   }
 
@@ -185,7 +185,7 @@ export async function runCreateRole(argv = process.argv.slice(2), env = process.
     if (args.json) {
       console.log(JSON.stringify(result, null, 2));
     } else {
-      console.log(`当前配置 (${discovered.scope}): ${discovered.path}`);
+      console.log(`Active config (${discovered.scope}): ${discovered.path}`);
       for (const role of config.roles) {
         console.log(
           `  - ${role.id} (${role.name}) [${role.kind} | ${role.delegateRole} | ${role.isolation}]: ${role.targets
@@ -228,7 +228,7 @@ export async function runCreateRole(argv = process.argv.slice(2), env = process.
     if (args.json) {
       console.log(JSON.stringify(result, null, 2));
     } else {
-      console.log(`已删除角色 "${removed.id}" 并同步文档: ${syncedFiles.join(', ')}`);
+      console.log(`Deleted role "${removed.id}" and synced docs: ${syncedFiles.join(', ')}`);
     }
     return result;
   }
@@ -278,16 +278,16 @@ export async function runCreateRole(argv = process.argv.slice(2), env = process.
       console.log(JSON.stringify(result, null, 2));
     } else {
       console.log(
-        `角色 "${upsert.role.id}" (${upsert.role.name}) 已${
-          upsert.action === 'updated' ? '更新' : '创建'
+        `Role "${upsert.role.id}" (${upsert.role.name}) ${
+          upsert.action === 'updated' ? 'updated' : 'created'
         } -> ${paths.teamFile}`,
       );
       if (scaffolded) {
-        console.log(`已生成专属契约模板: ${scaffolded.targetPath}`);
+        console.log(`Generated dedicated contract template: ${scaffolded.targetPath}`);
       }
-      console.log(`已同步角色文档: ${syncedFiles.join(', ')}`);
+      console.log(`Synced role docs: ${syncedFiles.join(', ')}`);
       if (upsert.warnings.length > 0) {
-        console.log('提醒:');
+        console.log('Notes:');
         upsert.warnings.forEach((w) => console.log(`  - ${w}`));
       }
     }
@@ -295,7 +295,7 @@ export async function runCreateRole(argv = process.argv.slice(2), env = process.
   }
 
   printHelp();
-  throw new Error('缺少操作参数：请指定 --list、--apply 或 --delete。');
+  throw new Error('Missing action: specify --list, --apply or --delete.');
 }
 
 const isDirectExecution =

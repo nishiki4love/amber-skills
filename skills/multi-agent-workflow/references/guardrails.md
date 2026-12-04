@@ -1,116 +1,116 @@
-# 编排护栏、故障熔断与收件箱汇报规范
+# Orchestration Guardrails, Failure Circuit Breakers and Inbox Reporting
 
-本文件定义多智能体协作的六类通用治理规则：泳道防撞、委派深度限制、质量保障（Quality Assurance，QA）与端口隔离、故障熔断、收件箱汇报与审批红线，以及运行状态落盘与合入后回收。
+This file defines six groups of general governance rules for multi-agent collaboration: lane collision avoidance, delegation depth limits, Quality Assurance (QA) and port isolation, failure circuit breakers, inbox reporting and approval red lines, and persisted run state with post-merge cleanup.
 
-## 1. 方案先行、泳道所有权与并行防撞协议
+## 1. Plan First, Lane Ownership and Parallel Collision Avoidance
 
-写功能代码前先完成方案审批，并发派发多个读写任务时通过路径所有权与串行锁避免文件冲突。
+Get the plan approved before writing feature code, and when dispatching several read-write tasks concurrently, avoid file conflicts with path ownership and serial locks.
 
-1. **外部目录起草 `SPEC.md` 获批再编码（不入 Git 历史）**：除 ≤10 行单文件极小改动外，总协调员须先在仓库外部运行目录起草 `SPEC.md`（默认 `~/.config/multi-agent-workflow/runs/<repo-name>/<run-id>/SPEC.md`，或 `$MULTI_AGENT_WORKFLOW_HOME/runs/<repo-name>/<run-id>/SPEC.md`），写清功能目标、涉及文件、文档与界面文案同步范围、风险和验证计划，提交方案后暂停等待用户批准；获批后严禁将 `SPEC.md` 提交到业务 Git 仓库，直接按互不重叠的文件范围拆分功能，在交接简报中以绝对路径传递外部 `SPEC.md`（受限沙箱无法读取仓库外路径时内联章节摘要）。
-2. **`SPEC.md` 角色交互与文档沉淀边界**：外部 `SPEC.md` 由总协调员独占维护；执行者（`executor`）动工前须只读查阅对应章节并将外部 `SPEC.md` 路径列入 `Forbidden Paths`，严禁擅自修改，若发现必须偏离方案立即停止并上报协调员；审查官（`reviewer`）以 `SPEC.md` 对应章节为基准逐项核验目标、文件范围、风险缓解与验证计划；功能验收通过后，由总协调员负责将 `SPEC.md` 中落地的新增或变更内容同步写入 `README.md`、`CHANGELOG.md` 和涉及的界面文案，避免临时任务文档污染 Git 历史，同时保证项目正式文档与代码一致。
-3. **单任务单泳道**：每次分派只授予读写角色（默认 `executor`）互不重叠的 `Owned Paths`，其余路径显式写入 `Forbidden Paths`。
-4. **公共契约层全局串行锁**：任何涉及共享类型、API 契约文档、包依赖或构建与测试配置的变更，先单独完成并合入当前基线，再并行启动依赖它的各业务模块任务。
-5. **同文件碰撞处置**：若两个已启动任务意外触及同一文件，总协调员立即取消后启动的任务，待先启动任务合入基线后再基于最新基线重派。
+1. **Draft `SPEC.md` in an external directory and get approval before coding (never in Git history)**: except for tiny single-file changes of ≤10 lines, the coordinator first drafts `SPEC.md` in a run directory outside the repository (default `~/.config/multi-agent-workflow/runs/<repo-name>/<run-id>/SPEC.md`, or `$MULTI_AGENT_WORKFLOW_HOME/runs/<repo-name>/<run-id>/SPEC.md`), stating the feature goal, files involved, scope of doc and UI copy updates, risks and the verification plan, then pauses for user approval after submitting it. Once approved, `SPEC.md` must never be committed to the product Git repository; split the feature directly into non-overlapping file scopes, and pass the external `SPEC.md` by absolute path in handoff briefs (inline a section summary when a restricted sandbox cannot read paths outside the repository).
+2. **`SPEC.md` role interaction and documentation boundaries**: the coordinator exclusively maintains the external `SPEC.md`. Executors (`executor`) read the relevant sections read-only before starting and list the external `SPEC.md` path under `Forbidden Paths`; they must never modify it, and must stop and report to the coordinator immediately if they find they need to deviate from the plan. Reviewers (`reviewer`) verify the goal, file scope, risk mitigations and verification plan item by item against the relevant `SPEC.md` sections. Once the feature passes acceptance, the coordinator writes the new or changed content that landed from `SPEC.md` into `README.md`, `CHANGELOG.md` and the affected UI copy, which keeps temporary task docs out of Git history while keeping the project's formal docs consistent with the code.
+3. **One task, one lane**: each dispatch grants the read-write role (default `executor`) non-overlapping `Owned Paths`, and all other paths go explicitly into `Forbidden Paths`.
+4. **Global serial lock on the shared contract layer**: any change involving shared types, API contract docs, package dependencies or build and test config is completed and merged into the current baseline on its own first, before starting the business module tasks that depend on it in parallel.
+5. **Same-file collisions**: if two started tasks unexpectedly touch the same file, the coordinator immediately cancels the one that started later, and re-dispatches it on the latest baseline after the earlier task merges.
 
-## 2. 防失控、防套娃与交接上限护栏
+## 2. Runaway, Recursion and Handoff Limit Guardrails
 
-限制子 Agent 的委派深度、交接次数与重试行为，防止递归派发、无限复审循环、无效轮询和未经授权的重试。
+Limit child agents' delegation depth, handoff count and retry behavior to prevent recursive dispatch, endless re-review loops, wasteful polling and unauthorized retries.
 
-1. **强制交接简报与完成条件验收**：每次交接都必须使用 [contracts.md](contracts.md) 规定的 7 字段交接简报格式；只有通过「完成条件」字段规定的全部验收检查，任务才算完成。
-2. **审查轮数与交接次数硬上限**：按单条任务或单条泳道计数，独立审查最多进行 **3 轮**；没有人工介入时，智能体之间最多交接 **4 次**（含派发实现、审查、修复重派、复审等全部交接）。触达任一上限后立即停止自动流转，并向人工汇报等待裁决。
-3. **委派链深度上限（`Depth ≤ 1`）**：子 Agent 默认禁止再派生子 Agent 或调用 `delegate_task`。仅当总协调员在 Brief 中显式放行时才允许深度 2，严禁无界嵌套委派。
-4. **禁止反向派发**：子 Agent 只能把结果、方案或阻塞报告交还总协调员，不得反向驱动总协调员或同级子 Agent。
-5. **禁止轮询**：发起异步 `delegate_task` 后不轮询 `task_status`，不使用 `sleep` 或定时器检查状态；无其他独立工作时直接结束当前回合，等待系统完成通知唤醒。
-6. **人工停止不自动重试**：用户主动取消或打断某个子任务时，总协调员仅如实回报当前状态，未经确认不得自动重派。
-7. **小改动与文档收口直接消化**：审查发现的不超过 10 行且定位清晰的小修（在该泳道的 `worktreePath` 与分支上提交），以及功能验收后将 `SPEC.md` 落地变更同步到 `README.md`、`CHANGELOG.md` 与轻量界面文案的收尾工作，可由总协调员直接完成并重跑验收门禁，不再额外发起不必要的委派往返（若界面文案改动面较大，则单开无冲突泳道派发执行）。
-8. **修复发回原执行者**：审查要求的实质性修复按 [templates/repair-followup.md](../templates/repair-followup.md) 写好简报，用 `t3_thread_send` 发往原执行者的 `childThreadId`，在原 Worktree 与分支上继续提交并交回新 head，计 1 次交接。新的 `delegate_task` 会从协调员当前提交检出新 Worktree，看不到原分支的修改，所以只在原执行者不可用时才派替补，且替补第一步必须从被审 head 建分支（`git switch -c <原分支>-r<N> <被审 head>`）。
+1. **Mandatory handoff brief and done-criteria acceptance**: every handoff must use the 7-field handoff brief format defined in [contracts.md](contracts.md); a task is complete only when it passes every acceptance check in its "Done criteria" field.
+2. **Hard limits on review rounds and handoffs**: counted per task or per lane, independent review runs at most **3 rounds**; without human intervention, agents hand off to each other at most **4 times** (including implementation dispatch, review, repair re-dispatch, re-review and every other handoff). When either limit is hit, stop automatic flow immediately and report to a human for a decision.
+3. **Delegation chain depth limit (`Depth ≤ 1`)**: child agents are by default forbidden from spawning further child agents or calling `delegate_task`. Depth 2 is allowed only when the coordinator explicitly permits it in the brief; unbounded nested delegation is strictly forbidden.
+4. **No reverse dispatch**: child agents only hand results, plans or blocker reports back to the coordinator, and never drive the coordinator or sibling child agents.
+5. **No polling**: after starting an async `delegate_task`, do not poll `task_status` or use `sleep` or timers to check status; if there is no other independent work, end the current turn and wait for the system's completion notification.
+6. **No automatic retry after a human stop**: when the user cancels or interrupts a child task, the coordinator only reports the current state truthfully and must not re-dispatch automatically without confirmation.
+7. **Handle small fixes and doc wrap-up directly**: small, well-located fixes of no more than 10 lines found in review (committed on the lane's `worktreePath` and branch), and the post-acceptance wrap-up of syncing landed `SPEC.md` changes into `README.md`, `CHANGELOG.md` and light UI copy, may be done by the coordinator directly with the acceptance gates re-run, without extra unnecessary delegation round trips (if the UI copy changes are large, dispatch them in a separate conflict-free lane).
+8. **Send repairs back to the original executor**: substantive fixes required by review get a brief per [templates/repair-followup.md](../templates/repair-followup.md) and are sent with `t3_thread_send` to the original executor's `childThreadId`, which keeps committing on the original worktree and branch and returns a new head; this counts as 1 handoff. A new `delegate_task` checks out a fresh worktree from the coordinator's current commit and cannot see the original branch's changes, so dispatch a replacement only when the original executor is unavailable, and the replacement's first step must create a branch from the reviewed head (`git switch -c <original-branch>-r<N> <reviewed-head>`).
 
-## 3. 隔离、端口分配与 QA 验证规范
+## 3. Isolation, Port Allocation and QA Verification
 
-读写任务必须在隔离工作树与独立端口内完成验证，并附带真实命令输出作为交付凭证。
+Read-write tasks must be verified inside isolated worktrees on dedicated ports, with real command output attached as proof of delivery.
 
-- **Git Worktree 隔离**：所有写操作委派使用 `isolation: "worktree"`，保证分支与工作树隔离。
-- **防端口与外部状态冲突**：
-  - 并行预览 QA 时，为每个涉及 HTTP、Web 或 UI 的子任务分配互不冲突的独立端口（如 `3101` 至 `3119` 或临时端口 `0`），切勿假定默认开发端口（如 `3000`、`5173`、`8080`）空闲。
-  - 若项目依赖数据库或外部服务，按项目自身规范使用隔离库、独立 Schema 或 Mock 环境，防止并发测试相互污染。
-- **浏览器自检流程（改动涉及 Web、HTTP 或 UI 时）**：
-  1. 在分配端口启动隔离单端口服务。
-  2. 先调用 `preview_status`，再调用 `preview_open` 打开对应端口页面。
-  3. 执行真实页面导航、表单输入与交互，并用 `preview_snapshot` 或 `preview_evaluate` 校验状态。
-  4. 验证完成后关闭自建预览标签页并停止临时服务，释放端口。
-- **实证纪律**：只汇报在对应 Worktree 实际执行过的命令，并原样粘贴测试输出最后 20 行。
-- **Pull Request（PR）与合入流程**：
-  - **无远程仓库**：在独立 Worktree 分支通过验收门禁后，交由审查角色（默认 `reviewer`）给出 `PASS` 裁决，再通过收件箱汇报并经用户同意后合并进主分支。
-  - **已绑定 GitHub Remote**：为每个交付分支创建 PR 并立即调用 `link_pull_request`，按需调用 `watch_pull_request` 跟进检查直到全部通过，经用户同意后合并。
-  - **合入后回收**：分支合入后，由总协调员按[合入后回收](operations.md#合入后回收)结算子会话、预演并报批。
+- **Git worktree isolation**: every write delegation uses `isolation: "worktree"` to keep branches and working trees isolated.
+- **Avoid port and external state conflicts**:
+  - For parallel preview QA, assign each child task involving HTTP, Web or UI its own non-conflicting port (for example `3101` to `3119`, or ephemeral port `0`); never assume default dev ports (such as `3000`, `5173`, `8080`) are free.
+  - If the project depends on a database or external services, follow the project's own conventions and use an isolated database, separate schema or mock environment so concurrent tests do not pollute each other.
+- **Browser self-check flow (when the change involves Web, HTTP or UI)**:
+  1. Start an isolated single-port server on the assigned port.
+  2. Call `preview_status` first, then `preview_open` to open the page on that port.
+  3. Perform real page navigation, form input and interaction, and verify state with `preview_snapshot` or `preview_evaluate`.
+  4. After verifying, close the preview tabs you opened and stop the temporary server to free the port.
+- **Evidence discipline**: report only commands actually run in the corresponding worktree, and paste the last 20 lines of test output verbatim.
+- **Pull Request (PR) and merge flow**:
+  - **No remote repository**: after the isolated worktree branch passes the acceptance gates, the review role (default `reviewer`) gives a `PASS` verdict, then report through the inbox and merge into the main branch with the user's consent.
+  - **GitHub remote bound**: create a PR for each delivery branch and immediately call `link_pull_request`, call `watch_pull_request` as needed to follow checks until all pass, and merge with the user's consent.
+  - **Post-merge cleanup**: after a branch merges, the coordinator settles child sessions, dry-runs and requests approval per [Post-Merge Cleanup](operations.md#post-merge-cleanup).
 
-## 4. 故障熔断与恢复手册
+## 4. Failure Circuit Breaker and Recovery Runbook
 
-出现超时、冲突、限额或工具报错时，按以下熔断规则执行处置，避免无限重试。
+On timeouts, conflicts, rate limits or tool errors, handle them with the circuit-breaker rules below to avoid endless retries.
 
-| 故障场景 | 触发条件 | 强制处置动作 |
+| Failure | Trigger | Mandatory action |
 | --- | --- | --- |
-| **预览超时** | `preview_open`、`preview_navigate` 或 `preview_wait_for` 连续 2 次超时 | 停止继续重试预览；跑完自动化测试，保存当前截图并原样回报报错 |
-| **任务超时** | 子任务运行超过 25 分钟未交付 | 调用 `task_cancel` 终止，将任务范围切小并明确边界后重新派发 |
-| **审查轮数触顶** | 单条任务或单条泳道已完成 3 轮审查仍未通过 | 停止自动修复与复审，汇总 3 轮审查发现、已改内容与分歧点，交由收件箱等待人工裁决 |
-| **无人工介入交接触顶** | 单条任务或单条泳道在无人工介入时累计交接已达 4 次 | 立即熔断暂停，停止继续派发下一轮子任务，输出收件箱报告请人工介入确认后再继续 |
-| **同文件冲突** | 两个活跃会话编辑同一文件 | 取消后启动会话，等先启动会话合入基线后再基于最新基线重派 |
-| **原执行者不可用** | 修复消息发出后原子会话报错、限额或被用户取消 | 用户取消时只回报不重派；其余情况派发替补读写任务，简报第一步从被审 head 建 `<原分支>-r<N>` 分支，并在 `STATE.md` 记录替补原因 |
-| **上下文压缩或会话中断** | 协调员丢失泳道细节，或新会话接手运行 | 先按[恢复与对账](operations.md#恢复与对账)核对 `STATE.md` 与实际状态，再决定是否派发 |
-| **Provider 限额或故障** | 返回配额耗尽、限流或 Provider 不可用 | 只在用户授权和运行时允许的范围内，按生效 `team.json` 的 `fallbacks` 显式切换重派（严禁切至 `providers.disabled` 中的 Provider），并在汇报中记录原因；超出授权时停止切换，列入收件箱「等待中」请示 |
-| **任何环节失败** | 构建、测试、审查或工具调用报错 | 在汇报中写明失败环节、实际报错内容与下一步修复方案 |
+| **Preview timeout** | `preview_open`, `preview_navigate` or `preview_wait_for` times out twice in a row | Stop retrying the preview; finish the automated tests, save the current screenshot and report the error verbatim |
+| **Task timeout** | A child task runs over 25 minutes without delivering | Cancel it with `task_cancel`, narrow the task scope with clear boundaries and re-dispatch |
+| **Review round limit hit** | A task or lane has completed 3 review rounds and still fails | Stop automatic repair and re-review, summarize the findings of all 3 rounds, what changed and the points of disagreement, and put it in the inbox for a human decision |
+| **Unattended handoff limit hit** | A task or lane has reached 4 cumulative handoffs without human intervention | Trip the breaker and pause immediately, stop dispatching the next round of child tasks, and output an inbox report asking for human confirmation before continuing |
+| **Same-file conflict** | Two active sessions edit the same file | Cancel the session that started later, and re-dispatch on the latest baseline after the earlier session merges |
+| **Original executor unavailable** | After a repair message is sent, the original child session errors, hits a rate limit or is cancelled by the user | If the user cancelled, report only and do not re-dispatch; otherwise dispatch a replacement read-write task whose brief's first step creates a `<original-branch>-r<N>` branch from the reviewed head, and record the replacement reason in `STATE.md` |
+| **Context compaction or session interruption** | The coordinator loses lane details, or a new session takes over the run | First reconcile `STATE.md` with the actual state per [Recovery and Reconciliation](operations.md#recovery-and-reconciliation), then decide whether to dispatch |
+| **Provider rate limit or outage** | Quota exhausted, throttled or Provider unavailable | Only within the bounds of user authorization and what the runtime allows, switch explicitly along `fallbacks` in the effective `team.json` and re-dispatch (never switch to a Provider in `providers.disabled`), and record the reason in the report; when beyond authorization, stop switching and list it under the inbox's "Waiting" section for instructions |
+| **Any stage fails** | Build, test, review or tool call errors | State the failed stage, the actual error and the next repair step in the report |
 
-## 5. 收件箱汇报、定时任务与审批红线
+## 5. Inbox Reporting, Scheduled Tasks and Approval Red Lines
 
-每轮里程碑交付统一按收件箱格式汇报，并严格遵守不可逾越的审批边界。
+Report every milestone delivery in the inbox format, and strictly observe the approval boundaries that must never be crossed.
 
-### 5.1 收件箱报告格式
+### 5.1 Inbox Report Format
 
-每次向用户汇报包含以下三块内容，并附上涉及子会话的原样 `link`：
+Every report to the user contains the following three sections, with the verbatim `link` of each child session involved:
 
 ```markdown
-### 已完成（Done）
+### Done
 
-- your_completed_task_summary（会话：child_thread_link；验收通过，附测试输出最后 20 行摘要）
+- your_completed_task_summary (session: child_thread_link; acceptance passed, with a summary of the last 20 lines of test output)
 
-### 等待中（Waiting / Needs approval）
+### Waiting / Needs approval
 
 - your_pending_approval_item
-- 待回收：`your_worktree_path`（分支 `your_branch`，head 已合入 `main`）
+- Pending cleanup: `your_worktree_path` (branch `your_branch`, head merged into `main`)
 
-### 失败与阻塞（Failed / Blocked）
+### Failed / Blocked
 
-- failure_stage_error_and_next_step（若无则写“无”）
+- failure_stage_error_and_next_step (write "None" if there are none)
 ```
 
-### 5.2 周期性任务与多机扩展
+### 5.2 Recurring Tasks and Multi-Machine Scaling
 
-周期性巡检与跨机协作通过 T3 原生调度与环境链接能力完成，不写入静态记忆。
+Recurring checks and cross-machine collaboration go through T3's native scheduling and environment links, not static memory.
 
-- **周期性任务**：巡检、回归冒烟、陈旧 Worktree 清理提醒（运行 `scripts/cleanup-worktrees.mjs --scan` 只读汇报）等周期工作交由 T3 定时任务（`schedule_task`）执行。
-- **多机扩展**：接入多台设备时使用 `t3_environment_links` 查看已连接环境，按设备特长分配重型编译或系统特定任务。
+- **Recurring tasks**: inspections, regression smoke tests, stale worktree cleanup reminders (run `scripts/cleanup-worktrees.mjs --scan` for a read-only report) and similar periodic work are handed to T3 scheduled tasks (`schedule_task`).
+- **Multi-machine scaling**: when several devices are connected, use `t3_environment_links` to see linked environments, and assign heavy builds or system-specific tasks based on each device's strengths.
 
-### 5.3 不可逾越的审批红线
+### 5.3 Approval Red Lines
 
-在执行以下任一动作前，必须先征得用户明确同意：
+Before any of the following actions, explicit user consent is required:
 
-- 改动 `.env*` 环境变量文件（如 `.env`、`.env.local`、`.env.production` 等）
-- 执行或修改数据、数据库或配置迁移
-- 改动 CI/CD 配置文件（如 `.github/workflows/*`、`.gitlab-ci.yml`、构建流水线配置等）
-- 安装或升级依赖（修改依赖清单或锁文件）
-- `git push` 到远程仓库
-- 合并分支到主分支（如 `main` 或 `master`）
-- 删除分支、文件、项目或外部资源
-- 产生额外费用或付费订阅变更
+- Changing `.env*` environment files (such as `.env`, `.env.local`, `.env.production`)
+- Running or changing data, database or config migrations
+- Changing CI/CD config files (such as `.github/workflows/*`, `.gitlab-ci.yml`, build pipeline config)
+- Installing or upgrading dependencies (changing dependency manifests or lockfiles)
+- `git push` to a remote repository
+- Merging branches into the main branch (such as `main` or `master`)
+- Deleting branches, files, projects or external resources
+- Incurring extra costs or changing paid subscriptions
 
-此外，严禁在聊天中索要 API 密钥、令牌、密码或其他机密；确有必要时仅使用 T3 `request_secret`。
+In addition, never ask for API keys, tokens, passwords or other secrets in chat; when truly necessary, use only T3 `request_secret`.
 
-## 6. 运行状态落盘与合入后回收
+## 6. Persisted Run State and Post-Merge Cleanup
 
-单次会话内的派发、修复与回收都以运行目录中的 `STATE.md` 为准，避免上下文压缩后丢失泳道或重复派发。
+Dispatch, repair and cleanup within a session all go by `STATE.md` in the run directory, so lanes are not lost or dispatched twice after context compaction.
 
-- **位置与创建**：`STATE.md` 与 `SPEC.md` 同在仓库外部运行目录，由 `scripts/run-state.mjs --init <run-id>` 按 [templates/run-state.md](../templates/run-state.md) 创建，已存在时不覆盖；总协调员独占维护，不提交到 Git。
-- **更新时机**：每次派发、收到完成通知、发出修复消息、复审、合入、回收后立即更新泳道表；日志只追加不改写，时间用同一条命令里的 `date` 取得。
-- **熔断计数**：审查轮次与交接次数只以 `STATE.md` 为准，不凭记忆计数。
-- **恢复对账**：上下文压缩或换会话后，先读 `STATE.md` 并核对子会话与 worktree 的实际状态，以实际状态为准更新后再继续。
-- **回收边界**：只回收 head 已合入目标分支且工作树干净的泳道 worktree 及其分支；不使用 `--force`；主检出目录与协调员自身所在 worktree 永不回收；`--scan` 发现的历史残留只汇报，由用户点名后才执行。
+- **Location and creation**: `STATE.md` sits with `SPEC.md` in the run directory outside the repository, and is created by `scripts/run-state.mjs --init <run-id>` from [templates/run-state.md](../templates/run-state.md), never overwritten if it already exists; the coordinator maintains it exclusively and never commits it to Git.
+- **When to update**: update the lane table immediately after every dispatch, completion notification, repair message, re-review, merge and cleanup; the log is append-only, with time taken from `date` in the same command.
+- **Circuit-breaker counters**: review rounds and handoff counts come only from `STATE.md`, never from memory.
+- **Recovery reconciliation**: after context compaction or a session switch, read `STATE.md` first and check the actual state of child sessions and worktrees, update it to match reality, then continue.
+- **Cleanup boundaries**: only reclaim lane worktrees and their branches whose head has merged into the target branch and whose working tree is clean; never use `--force`; the main checkout and the coordinator's own worktree are never reclaimed; leftovers found by `--scan` are only reported, and acted on only after the user names them.

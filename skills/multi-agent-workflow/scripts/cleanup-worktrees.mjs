@@ -9,19 +9,19 @@ import { canonicalPath, parseWorktreeList, runGit } from './lib/git.mjs';
 
 class UsageError extends Error {}
 
-const USAGE = `用法:
-  node cleanup-worktrees.mjs [--base main] --worktree <路径>... [--branch <分支>...]          预演，列出可回收项
-  node cleanup-worktrees.mjs [--base main] --worktree <路径>... [--branch <分支>...] --apply  执行回收
-  node cleanup-worktrees.mjs [--base main] --scan [--prefix t3/]                              只读扫描历史残留
+const USAGE = `Usage:
+  node cleanup-worktrees.mjs [--base main] --worktree <path>... [--branch <branch>...]          Dry run, list reclaimable items
+  node cleanup-worktrees.mjs [--base main] --worktree <path>... [--branch <branch>...] --apply  Reclaim
+  node cleanup-worktrees.mjs [--base main] --scan [--prefix t3/]                                Read-only scan for leftovers
 
-选项:
-  --base <ref>       合入判定的目标分支，默认 main
-  --worktree <路径>  本次运行 STATE.md 中记录的泳道 worktreePath，可重复
-  --branch <分支>    需要一并删除的分支（worktree 已不存在时使用），可重复
-  --scan             列出所有前缀匹配的 worktree 与分支，只读，不能与 --apply 同用
-  --prefix <前缀>    --scan 的分支前缀，默认 t3/
-  --repo <路径>      在指定仓库内执行，默认当前目录
-  --json             输出 JSON`;
+Options:
+  --base <ref>        Target branch used to decide merged state, default main
+  --worktree <path>   Lane worktreePath recorded in this run's STATE.md, repeatable
+  --branch <branch>   Branch to delete as well (use when the worktree no longer exists), repeatable
+  --scan              List all worktrees and branches matching the prefix, read-only, cannot be combined with --apply
+  --prefix <prefix>   Branch prefix for --scan, default t3/
+  --repo <path>       Run inside the given repository, default current directory
+  --json              Print JSON`;
 
 function parseArgs(argv) {
   const args = { base: 'main', worktrees: [], branches: [], scan: false, prefix: 't3/', apply: false, json: false, repo: process.cwd(), help: false };
@@ -29,7 +29,7 @@ function parseArgs(argv) {
     const token = argv[i];
     const next = () => {
       const value = argv[++i];
-      if (value === undefined) throw new UsageError(`${token} 缺少参数值`);
+      if (value === undefined) throw new UsageError(`${token} is missing a value`);
       return value;
     };
     if (token === '--base') args.base = next();
@@ -41,13 +41,13 @@ function parseArgs(argv) {
     else if (token === '--json') args.json = true;
     else if (token === '--repo') args.repo = next();
     else if (token === '--help' || token === '-h') args.help = true;
-    else throw new UsageError(`未知参数: ${token}`);
+    else throw new UsageError(`Unknown argument: ${token}`);
   }
   if (args.apply && args.scan) {
-    throw new UsageError('--scan 只用于只读扫描；执行回收时请用 --worktree / --branch 显式列出用户已批准的项');
+    throw new UsageError('--scan is only for read-only scans; to reclaim, list the user-approved items explicitly with --worktree / --branch');
   }
   if (!args.help && !args.scan && args.worktrees.length === 0 && args.branches.length === 0) {
-    throw new UsageError('请指定 --worktree / --branch，或使用 --scan 只读扫描');
+    throw new UsageError('Specify --worktree / --branch, or use --scan for a read-only scan');
   }
   return args;
 }
@@ -64,36 +64,36 @@ function branchSha(branch, cwd) {
 /** 评估一个 worktree 能否回收，返回带原因的结果。 */
 function evaluateWorktree(entry, ctx) {
   const item = { path: entry.path, branch: entry.branch, head: entry.head, eligible: false, reason: '', actions: [] };
-  if (entry.path === ctx.mainWorktree) return { ...item, reason: '主检出目录，不回收' };
-  if (entry.path === ctx.selfWorktree) return { ...item, reason: '协调员当前所在的 worktree，不回收' };
-  if (entry.bare) return { ...item, reason: '裸仓库条目，不回收' };
-  if (entry.locked) return { ...item, reason: 'worktree 已被锁定' };
+  if (entry.path === ctx.mainWorktree) return { ...item, reason: 'main checkout, not reclaimed' };
+  if (entry.path === ctx.selfWorktree) return { ...item, reason: "coordinator's current worktree, not reclaimed" };
+  if (entry.bare) return { ...item, reason: 'bare repository entry, not reclaimed' };
+  if (entry.locked) return { ...item, reason: 'worktree is locked' };
   if (entry.prunable) {
-    return { ...item, eligible: true, reason: '目录已不存在，只需 prune', actions: ['prune'] };
+    return { ...item, eligible: true, reason: 'directory no longer exists, prune only', actions: ['prune'] };
   }
   const status = runGit(['status', '--porcelain'], entry.path);
-  if (status.status !== 0) return { ...item, reason: `无法读取状态: ${status.stderr}` };
-  if (status.stdout) return { ...item, reason: '存在未提交或未跟踪的改动' };
+  if (status.status !== 0) return { ...item, reason: `cannot read status: ${status.stderr}` };
+  if (status.stdout) return { ...item, reason: 'has uncommitted or untracked changes' };
   if (!entry.head || !isMerged(entry.head, ctx.baseSha, ctx.cwd)) {
-    return { ...item, reason: `head 未合入 ${ctx.base}` };
+    return { ...item, reason: `head not merged into ${ctx.base}` };
   }
   const actions = ['remove-worktree'];
   if (entry.branch) actions.push('delete-branch');
-  return { ...item, eligible: true, reason: `已合入 ${ctx.base} 且工作树干净`, actions };
+  return { ...item, eligible: true, reason: `merged into ${ctx.base} and working tree clean`, actions };
 }
 
 /** 评估一个不挂在 worktree 上的分支能否删除。 */
 function evaluateBranch(branch, ctx, removingPaths) {
   const sha = branchSha(branch, ctx.cwd);
   const item = { branch, head: sha, eligible: false, reason: '' };
-  if (!sha) return { ...item, reason: '分支不存在' };
-  if (branch === ctx.base) return { ...item, reason: '目标分支本身，不删除' };
+  if (!sha) return { ...item, reason: 'branch does not exist' };
+  if (branch === ctx.base) return { ...item, reason: 'target branch itself, not deleted' };
   const holder = ctx.worktrees.find((w) => w.branch === branch);
   if (holder && !removingPaths.has(holder.path)) {
-    return { ...item, reason: `仍被 worktree 检出: ${holder.path}` };
+    return { ...item, reason: `still checked out by worktree: ${holder.path}` };
   }
-  if (!isMerged(sha, ctx.baseSha, ctx.cwd)) return { ...item, reason: `未合入 ${ctx.base}` };
-  return { ...item, eligible: true, reason: `已合入 ${ctx.base}` };
+  if (!isMerged(sha, ctx.baseSha, ctx.cwd)) return { ...item, reason: `not merged into ${ctx.base}` };
+  return { ...item, eligible: true, reason: `merged into ${ctx.base}` };
 }
 
 /** 删除分支：已确认是目标分支的祖先，用带期望值的 update-ref 保证分支没有在此期间移动。 */
@@ -114,11 +114,11 @@ export function runCleanup(argv = process.argv.slice(2)) {
   }
   const cwd = path.resolve(args.repo);
   const top = runGit(['rev-parse', '--show-toplevel'], cwd);
-  if (top.status !== 0) throw new UsageError(`不在 Git 仓库内: ${cwd}`);
+  if (top.status !== 0) throw new UsageError(`Not inside a Git repository: ${cwd}`);
   const base = runGit(['rev-parse', '--verify', '-q', `${args.base}^{commit}`], cwd);
-  if (base.status !== 0) throw new UsageError(`目标分支不存在: ${args.base}`);
+  if (base.status !== 0) throw new UsageError(`Target branch does not exist: ${args.base}`);
   const listed = runGit(['worktree', 'list', '--porcelain'], cwd);
-  if (listed.status !== 0) throw new Error(`读取 worktree 列表失败: ${listed.stderr}`);
+  if (listed.status !== 0) throw new Error(`Failed to read worktree list: ${listed.stderr}`);
   const worktrees = parseWorktreeList(listed.stdout);
   const ctx = {
     cwd,
@@ -142,7 +142,7 @@ export function runCleanup(argv = process.argv.slice(2)) {
       worktreeItems.push(
         entry
           ? evaluateWorktree(entry, ctx)
-          : { path: target, branch: null, head: null, eligible: false, reason: '不在 git worktree 列表中', actions: [] },
+          : { path: target, branch: null, head: null, eligible: false, reason: 'not in the git worktree list', actions: [] },
       );
     }
   }
@@ -207,22 +207,22 @@ export function runCleanup(argv = process.argv.slice(2)) {
 }
 
 function printHuman(result) {
-  const label = { 'dry-run': '预演（未执行）', scan: '只读扫描（未执行）', apply: '已执行' }[result.mode];
-  console.log(`worktree 回收 ${label}，目标分支 ${result.base} @ ${result.baseSha.slice(0, 8)}`);
+  const label = { 'dry-run': 'dry run (nothing executed)', scan: 'read-only scan (nothing executed)', apply: 'executed' }[result.mode];
+  console.log(`Worktree cleanup ${label}, target branch ${result.base} @ ${result.baseSha.slice(0, 8)}`);
   console.log('\nworktree:');
-  if (result.worktrees.length === 0) console.log('  （无）');
+  if (result.worktrees.length === 0) console.log('  (none)');
   for (const w of result.worktrees) {
-    console.log(`  ${w.eligible ? '可回收' : '跳过  '}  ${w.path}  [${w.branch ?? '分离 HEAD'}]  ${w.reason}`);
+    console.log(`  ${w.eligible ? 'reclaim' : 'skip   '}  ${w.path}  [${w.branch ?? 'detached HEAD'}]  ${w.reason}`);
   }
-  console.log('\n分支:');
-  if (result.branches.length === 0) console.log('  （无）');
+  console.log('\nbranches:');
+  if (result.branches.length === 0) console.log('  (none)');
   for (const b of result.branches) {
-    console.log(`  ${b.eligible ? '可删除' : '跳过  '}  ${b.branch}  ${b.reason}`);
+    console.log(`  ${b.eligible ? 'delete ' : 'skip   '}  ${b.branch}  ${b.reason}`);
   }
   if (result.applied.length) {
-    console.log('\n执行结果:');
+    console.log('\nresults:');
     for (const a of result.applied) {
-      console.log(`  ${a.ok ? '成功' : '失败'}  ${a.action}  ${a.target}${a.ok || !a.detail ? '' : `  ${a.detail}`}`);
+      console.log(`  ${a.ok ? 'ok    ' : 'failed'}  ${a.action}  ${a.target}${a.ok || !a.detail ? '' : `  ${a.detail}`}`);
     }
   }
 }
