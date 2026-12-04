@@ -1,0 +1,124 @@
+![Amber Skills](./assets/banner.jpg)
+
+# Amber Skills
+
+[中文指南](README.md)
+
+**Skills for AI coding agents that turn multi-model collaboration into a bounded, reviewable and recoverable engineering process.**
+
+Each skill lives in its own directory under `skills/` and can be installed on its own.
+
+## Skills
+
+| Skill | Purpose |
+| --- | --- |
+| [multi-agent-workflow](skills/multi-agent-workflow/SKILL.md) | Configure team roles and models in T3 Code, and coordinate worktree delegation, independent review and inbox-style delivery |
+
+## Multi-Agent Workflow
+
+**The current session acts as coordinator: it writes a plan for your approval, splits the work into non-overlapping lanes, has different models implement them in parallel, and sends each delivery to an independent reviewer.**
+
+It activates only for team configuration or when you explicitly ask for T3 team collaboration. Solo implementation, ordinary code review and general progress questions are handled as usual.
+
+### When to Use It
+
+| Scenario | Ask the AI to |
+| --- | --- |
+| First-time team setup | Read the Providers and models available on this machine, and bind models and fallback chains for the coordinator, executor and reviewer |
+| Medium to large features | Draft `SPEC.md`, then after approval split lanes by file scope and run several executors in parallel in isolated worktrees |
+| Write-review separation | Have another model review read-only in a fresh context, for up to 3 rounds, with fixes sent back to the original executor |
+| Resuming after an interruption | After context compaction or a session switch, reconcile `STATE.md` with the actual Git state before continuing |
+| Post-merge cleanup | Dry-run and reclaim merged lane worktrees and branches, with your approval before anything runs |
+
+### Getting Started
+
+```text
+Initialize this project's team config with multi-agent-workflow.
+```
+
+The AI calls `orchestrator_capabilities` to list the available Providers and models, confirms the scope, each role's models and the fallback order with you, then writes `.multi-agent-workflow/team.json`. After that, describe what you need:
+
+```text
+Use the multi-agent-workflow team to implement export on the user settings page.
+```
+
+### Installation
+
+Run this in your project directory and select your AI tool when prompted. Add `-g` for a user-global install.
+
+```sh
+npx skills add nishiki4love/amber-skills --skill multi-agent-workflow
+```
+
+To install manually, copy the whole `skills/multi-agent-workflow/` folder, keeping `SKILL.md`, `config/`, `references/`, `scripts/` and `templates/`. Put it in `.agents/skills/multi-agent-workflow/` for a project, or `~/.agents/skills/multi-agent-workflow/` for your user.
+
+**Requirements**: full orchestration needs T3 Code with `delegate_task` and `orchestrator_capabilities`, plus a shell that can run Node.js. Without them, the skill switches to chat mode and gives you an execution plan and code suggestions to run by hand.
+
+### Team Configuration
+
+The first config file that exists wins, in this order:
+
+1. Project config `.multi-agent-workflow/team.json`
+2. User-global config `$MULTI_AGENT_WORKFLOW_HOME/team.json` (default `~/.config/multi-agent-workflow/team.json`)
+3. Built-in config [config/team.default.json](skills/multi-agent-workflow/config/team.default.json)
+
+The built-in config defines three roles:
+
+| Role | Responsibility | Permissions and isolation |
+| --- | --- | --- |
+| `coordinator` | Drafts the plan, splits lanes, organizes review, acceptance and merges; played by the current main session | `orchestrate` / `shared` |
+| `executor` | Implements features, adds tests and handles review fixes in an isolated worktree; can run as several parallel instances | `read-write` / `worktree` |
+| `reviewer` | Reviews read-only against `SPEC.md` and returns `PASS` or `CHANGES_REQUESTED` | `read-only` / `shared` |
+
+The models in the built-in config are examples. Run initialization first to bind each role to models actually available on your machine. For more roles, ask the AI to create one with multi-agent-workflow; it also generates a dedicated handoff contract template.
+
+### A Full Run
+
+1. **Plan first**: the coordinator drafts `SPEC.md` in a run directory outside the repository, covering the goal, files involved, risks and verification plan, then pauses for your approval.
+2. **Split lanes**: once approved, work is dispatched by non-overlapping `Owned Paths`. Shared types, dependencies and build config are merged into the baseline serially first.
+3. **Independent review**: deliveries from `requiresReview` roles go to the review role, and every review is a fresh task. Substantive fixes go back to the original executor, which returns a new head on the original branch.
+4. **Acceptance and reporting**: actual commands, exit codes and the last 20 lines of test output are checked. Reports are split into Done, Waiting / Needs approval, and Failed / Blocked.
+5. **Merge and cleanup**: merge with your consent, then dry-run, request approval and reclaim the lane worktrees and branches.
+
+`SPEC.md` and `STATE.md` live in `~/.config/multi-agent-workflow/runs/<repo-name>/<run-id>/` and never enter Git history. `STATE.md` is the single ledger for lane status and circuit-breaker counters.
+
+### Guardrails
+
+- **Approval red lines**: changing `.env*`, data or database migrations, CI/CD, installing or upgrading dependencies, `git push`, merging into the main branch, deleting resources and incurring costs all need your explicit approval first.
+- **Circuit breakers**: each lane gets at most 3 review rounds and, without human intervention, at most 4 handoffs. Hitting a limit pauses the run for your decision.
+- **Delegation depth**: child roles cannot delegate further by default (`Depth ≤ 1`) and cannot dispatch work back to the coordinator.
+- **No polling**: async tasks wait for T3 system notifications, with no `sleep` or timers.
+- **Port isolation**: parallel lanes that touch Web, HTTP or UI each verify previews on their own port.
+
+### Script Reference
+
+All scripts run from the target project root. `<skill-dir>` is the directory that contains the skill.
+
+| Command | Result |
+| --- | --- |
+| `node <skill-dir>/scripts/init.mjs --inspect` | Inspect the effective config and T3 capabilities |
+| `node <skill-dir>/scripts/init.mjs --scope project --from-default` | Initialize from the built-in three-role config |
+| `node <skill-dir>/scripts/init.mjs --scope project --apply -` | Validate and write `team.json` from stdin |
+| `node <skill-dir>/scripts/create-role.mjs --apply - --scaffold-contract` | Add a role and generate its contract template |
+| `node <skill-dir>/scripts/create-role.mjs --list` | List every role in the current team |
+| `node <skill-dir>/scripts/run-state.mjs --init <run-id> --base main` | Create the run directory and `STATE.md` |
+| `node <skill-dir>/scripts/run-state.mjs --list` | List this repository's runs and open lanes |
+| `node <skill-dir>/scripts/cleanup-worktrees.mjs --worktree <path>` | Dry-run cleanup of merged lanes |
+| `node <skill-dir>/scripts/cleanup-worktrees.mjs --scan` | Read-only scan for leftover `t3/` branches |
+
+Every script supports `--help` and `--json`.
+
+### Limits
+
+- **Requires T3 Code**: delegation, review and child session management rely on T3 tools; other environments get chat mode only.
+- **Model availability varies**: the built-in model IDs are examples; the models you can actually use are whatever `orchestrator_capabilities` returns.
+- **Acceptance depends on the project**: gate commands, tests and preview startup come from the project's docs and scripts, so less of them means less acceptance evidence.
+- **Skip it for small changes**: single-file changes under 10 lines are done by the coordinator directly; the team flow pays off only when the work is worth splitting.
+
+### Reference Files
+
+[SKILL.md](skills/multi-agent-workflow/SKILL.md) · [operations.md](skills/multi-agent-workflow/references/operations.md) · [guardrails.md](skills/multi-agent-workflow/references/guardrails.md) · [contracts.md](skills/multi-agent-workflow/references/contracts.md) · [roles.md](skills/multi-agent-workflow/references/roles.md)
+
+## License
+
+[MIT](LICENSE).

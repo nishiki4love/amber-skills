@@ -72,23 +72,23 @@ export function parseInitArgs(argv) {
 }
 
 function printHelp() {
-  console.log(`multi-agent-workflow init  读取 T3 Provider/Model 并初始化或更新团队角色配置
+  console.log(`multi-agent-workflow init  Read T3 Providers/Models and initialize or update the team role config
 
-用法:
-  node <skill-dir>/scripts/init.mjs <操作> [选项]
+Usage:
+  node <skill-dir>/scripts/init.mjs <action> [options]
 
-选项:
-  --scope <project|global>        配置作用域（默认 project: .multi-agent-workflow/team.json）
-  --cwd <dir>                     目标项目目录（默认当前工作目录）
-  --capabilities <file>           从指定 JSON 文件读取 T3 capabilities
-  --export-capabilities [file]    从当前 T3 环境拉取 capabilities 并保存快照 JSON
-  --inspect                       检查当前生效的 team.json 与 T3 capabilities 状态
-  --from-default                  使用默认三角色配置直接初始化 team.json
-  --apply <file|->                从 JSON 文件或 stdin("-") 校验并写入 team.json
-  --sync-roles                    根据当前 team.json 重新生成 roles.md
-  --no-sync-skill-roles           不同步更新 skill 目录内的 references/roles.md
-  --json                          以 JSON 格式输出结果
-  -h, --help                      显示帮助信息
+Options:
+  --scope <project|global>        Config scope (default project: .multi-agent-workflow/team.json)
+  --cwd <dir>                     Target project directory (default: current working directory)
+  --capabilities <file>           Read T3 capabilities from the given JSON file
+  --export-capabilities [file]    Fetch capabilities from the current T3 environment and save a JSON snapshot
+  --inspect                       Inspect the effective team.json and T3 capabilities
+  --from-default                  Initialize team.json from the default three-role config
+  --apply <file|->                Validate and write team.json from a JSON file or stdin ("-")
+  --sync-roles                    Regenerate roles.md from the current team.json
+  --no-sync-skill-roles           Do not sync references/roles.md in the skill directory
+  --json                          Print results as JSON
+  -h, --help                      Show help
 `);
 }
 
@@ -159,7 +159,7 @@ export async function runInit(argv = process.argv.slice(2), env = process.env) {
     if (args.json) {
       console.log(JSON.stringify(result, null, 2));
     } else {
-      console.log(`已导出 T3 capabilities 快照至: ${savedPath}`);
+      console.log(`Exported T3 capabilities snapshot to: ${savedPath}`);
       for (const p of result.runnableProviders) {
         console.log(
           `  - ${p.displayName} (${p.providerInstanceId}): ${p.models.join(', ')}${
@@ -214,16 +214,16 @@ export async function runInit(argv = process.argv.slice(2), env = process.env) {
     if (args.json) {
       console.log(JSON.stringify(summary, null, 2));
     } else {
-      console.log(`当前配置 (${summary.activeConfig.scope}): ${summary.activeConfig.path}`);
-      console.log(`能力来源: ${summary.capabilities.source}${summary.capabilities.sourcePath ? ` (${summary.capabilities.sourcePath})` : ''}`);
+      console.log(`Active config (${summary.activeConfig.scope}): ${summary.activeConfig.path}`);
+      console.log(`Capabilities source: ${summary.capabilities.source}${summary.capabilities.sourcePath ? ` (${summary.capabilities.sourcePath})` : ''}`);
       if (summary.capabilities.runnableProviders.length > 0) {
         console.log(
-          `可用 Provider: ${summary.capabilities.runnableProviders
+          `Runnable Providers: ${summary.capabilities.runnableProviders
             .map((p) => `${p.providerInstanceId}[${p.modelCount}${p.omittedModels > 0 ? `+${p.omittedModels}` : ''}]`)
             .join(', ')}`,
         );
       }
-      console.log('已配置角色:');
+      console.log('Configured roles:');
       for (const role of summary.roles) {
         console.log(
           `  - ${role.id} (${role.name}, ${role.delegateRole}/${role.isolation}): ${role.targets
@@ -232,11 +232,11 @@ export async function runInit(argv = process.argv.slice(2), env = process.env) {
         );
       }
       if (summary.warnings.length > 0) {
-        console.log('警告:');
+        console.log('Warnings:');
         summary.warnings.forEach((w) => console.log(`  - ${w}`));
       }
       if (summary.errors.length > 0) {
-        console.log('错误:');
+        console.log('Errors:');
         summary.errors.forEach((e) => console.log(`  - ${e}`));
       }
     }
@@ -253,7 +253,7 @@ export async function runInit(argv = process.argv.slice(2), env = process.env) {
     if (args.json) {
       console.log(JSON.stringify(result, null, 2));
     } else {
-      console.log(`已根据 ${discovered.path} 同步角色文档: ${syncedFiles.join(', ')}`);
+      console.log(`Synced role docs from ${discovered.path}: ${syncedFiles.join(', ')}`);
     }
     return result;
   }
@@ -271,7 +271,7 @@ export async function runInit(argv = process.argv.slice(2), env = process.env) {
 
     const validation = validateTeamConfig(rawConfig, { capabilities: capResult.capabilities });
     if (!validation.valid) {
-      const errMsg = `团队配置校验失败:\n${validation.errors.map((e) => `  - ${e}`).join('\n')}`;
+      const errMsg = `Team config validation failed:\n${validation.errors.map((e) => `  - ${e}`).join('\n')}`;
       throw new Error(errMsg);
     }
 
@@ -291,10 +291,10 @@ export async function runInit(argv = process.argv.slice(2), env = process.env) {
     if (args.json) {
       console.log(JSON.stringify(result, null, 2));
     } else {
-      console.log(`已写入团队配置: ${paths.teamFile}（${saved.roles.length} 个角色）`);
-      console.log(`已同步角色文档: ${syncedFiles.join(', ')}`);
+      console.log(`Wrote team config: ${paths.teamFile} (${saved.roles.length} roles)`);
+      console.log(`Synced role docs: ${syncedFiles.join(', ')}`);
       if (validation.warnings.length > 0) {
-        console.log('提醒:');
+        console.log('Notes:');
         validation.warnings.forEach((w) => console.log(`  - ${w}`));
       }
     }
@@ -302,7 +302,7 @@ export async function runInit(argv = process.argv.slice(2), env = process.env) {
   }
 
   printHelp();
-  throw new Error('缺少操作参数：请指定 --inspect、--apply、--from-default、--sync-roles 或 --export-capabilities。');
+  throw new Error('Missing action: specify --inspect, --apply, --from-default, --sync-roles or --export-capabilities.');
 }
 
 const isDirectExecution =

@@ -10,15 +10,16 @@ import { TEMPLATES_DIR, getGlobalConfigDir } from './lib/paths.mjs';
 // run-id 只允许安全字符，防止路径穿越
 export const RUN_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/;
 // 已结束的泳道状态，其余状态都算未结束
-const CLOSED_LANE_STATES = new Set(['已回收', '已取消']);
+// 同时识别旧版中文状态值，兼容此前创建的 STATE.md
+const CLOSED_LANE_STATES = new Set(['Reclaimed', 'Cancelled', '已回收', '已取消']);
 
-const USAGE = `用法:
-  node run-state.mjs --init <run-id> [--base <分支>] [--json]   在运行目录按模板创建 STATE.md（已存在则不覆盖）
-  node run-state.mjs --path <run-id> [--json]                   输出运行目录、SPEC.md 与 STATE.md 的绝对路径
-  node run-state.mjs --list [--json]                            列出本仓库的运行及未结束泳道数（最近更新在前）
+const USAGE = `Usage:
+  node run-state.mjs --init <run-id> [--base <branch>] [--json]  Create STATE.md in the run directory from the template (never overwrites)
+  node run-state.mjs --path <run-id> [--json]                    Print absolute paths of the run directory, SPEC.md and STATE.md
+  node run-state.mjs --list [--json]                             List this repository's runs and open lane counts (most recent first)
 
-运行目录：$MULTI_AGENT_WORKFLOW_HOME/runs/<repo-name>/<run-id>/（未设置时为 ~/.config/multi-agent-workflow/runs/...）
-run-id 建议格式：<YYYYMMDD>-<短主题>，例如 20261204-auth-refactor`;
+Run directory: $MULTI_AGENT_WORKFLOW_HOME/runs/<repo-name>/<run-id>/ (defaults to ~/.config/multi-agent-workflow/runs/... when unset)
+Suggested run-id format: <YYYYMMDD>-<short-topic>, for example 20261204-auth-refactor`;
 
 function parseArgs(argv) {
   const args = { mode: null, runId: null, base: 'main', json: false };
@@ -36,7 +37,7 @@ function parseArgs(argv) {
     } else if (token === '--help' || token === '-h') {
       args.mode = 'help';
     } else {
-      throw new UsageError(`未知参数: ${token}`);
+      throw new UsageError(`Unknown argument: ${token}`);
     }
   }
   return args;
@@ -46,7 +47,7 @@ class UsageError extends Error {}
 
 export function resolveRunPaths(runId, { cwd = process.cwd(), env = process.env } = {}) {
   if (!runId || !RUN_ID_PATTERN.test(runId)) {
-    throw new UsageError(`run-id 不合法: ${runId ?? '(空)'}；只允许字母、数字、点、下划线和连字符，且以字母或数字开头`);
+    throw new UsageError(`Invalid run-id: ${runId ?? '(empty)'}; only letters, digits, dots, underscores and hyphens are allowed, starting with a letter or digit`);
   }
   const repo = resolveRepoIdentity(cwd);
   const runsDir = path.join(getGlobalConfigDir(env), 'runs', repo.repoName);
@@ -77,9 +78,9 @@ export function initRunState(runId, { cwd = process.cwd(), env = process.env, ba
     RUN_ID: runId,
     REPO_NAME: paths.repo.repoName,
     MAIN_WORKTREE: paths.repo.mainWorktree,
-    COORDINATOR_THREAD: env.T3CODE_THREAD_ID || '未知（非 T3 会话）',
-    DISPATCH_BRANCH: paths.repo.branch || '未知',
-    DISPATCH_SHA: paths.repo.headSha || '未知',
+    COORDINATOR_THREAD: env.T3CODE_THREAD_ID || 'unknown (not a T3 session)',
+    DISPATCH_BRANCH: paths.repo.branch || 'unknown',
+    DISPATCH_SHA: paths.repo.headSha || 'unknown',
     BASE_BRANCH: base,
     SPEC_PATH: paths.specPath,
     CREATED_AT: formatNow(),
@@ -105,7 +106,7 @@ function summarize(paths) {
 /** 从 STATE.md 的「泳道」表读出每行最后一列（状态），统计未结束泳道。 */
 export function parseLaneStates(markdown) {
   const lines = markdown.split('\n');
-  const start = lines.findIndex((line) => /^##\s+泳道\s*$/.test(line));
+  const start = lines.findIndex((line) => /^##\s+(?:Lanes|泳道)\s*$/.test(line));
   if (start < 0) return [];
   const rows = [];
   let seenHeader = false;
@@ -163,15 +164,15 @@ export function runRunState(argv = process.argv.slice(2), env = process.env, cwd
   if (args.json) {
     console.log(JSON.stringify(result, null, 2));
   } else if (args.mode === 'list') {
-    console.log(`仓库 ${result.repoName} 的运行目录: ${result.runsDir}`);
-    if (result.runs.length === 0) console.log('  （暂无运行）');
+    console.log(`Run directory for repository ${result.repoName}: ${result.runsDir}`);
+    if (result.runs.length === 0) console.log('  (no runs yet)');
     for (const run of result.runs) {
-      const open = run.openLanes.length ? `未结束泳道 ${run.openLanes.length}: ${run.openLanes.join(', ')}` : '无未结束泳道';
-      console.log(`  - ${run.runId}  更新于 ${run.updatedAt ?? '未知'}  SPEC:${run.hasSpec ? '有' : '无'}  STATE:${run.hasState ? '有' : '无'}  ${open}`);
+      const open = run.openLanes.length ? `open lanes ${run.openLanes.length}: ${run.openLanes.join(', ')}` : 'no open lanes';
+      console.log(`  - ${run.runId}  updated ${run.updatedAt ?? 'unknown'}  SPEC:${run.hasSpec ? 'yes' : 'no'}  STATE:${run.hasState ? 'yes' : 'no'}  ${open}`);
     }
   } else {
-    if (args.mode === 'init') console.log(result.created ? '已创建 STATE.md' : 'STATE.md 已存在，未覆盖');
-    console.log(`运行目录: ${result.runDir}`);
+    if (args.mode === 'init') console.log(result.created ? 'Created STATE.md' : 'STATE.md already exists, not overwritten');
+    console.log(`Run directory: ${result.runDir}`);
     console.log(`SPEC.md: ${result.specPath}`);
     console.log(`STATE.md: ${result.statePath}`);
   }

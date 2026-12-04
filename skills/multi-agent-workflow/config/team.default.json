@@ -20,8 +20,8 @@
   "roles": [
     {
       "id": "coordinator",
-      "name": "总协调员",
-      "description": "在仓库外部运行目录独占维护 SPEC.md（不提交至 Git 历史）：先起草 SPEC.md（写清功能目标、涉及文件、文档与界面文案同步范围、风险和验证计划），提交方案后暂停等待用户批准；获批后以绝对路径传递外部 SPEC.md，按互不重叠的文件范围拆分功能并多实例并行派发，负责泳道防撞、组织独立审查（实质性修复发回原执行者）、验收汇总与合入协调，在同目录 STATE.md 记录泳道状态并在合入后回收 worktree 与分支；功能验收通过后，将 SPEC.md 中新增或变更的功能同步更新至 README.md、CHANGELOG.md 和涉及的界面文案；其他业务代码仅 ≤10 行不值得交接的极小改动才亲自动手。",
+      "name": "Coordinator",
+      "description": "Exclusively maintains SPEC.md in a run directory outside the repository (never committed to Git history): first drafts SPEC.md (feature goal, files involved, scope of doc and UI copy updates, risks and verification plan), then pauses after submitting the plan until the user approves; once approved, passes the external SPEC.md by absolute path, splits the feature into non-overlapping file scopes and dispatches multiple instances in parallel, and owns lane collision avoidance, organizing independent review (substantive fixes go back to the original executor), acceptance summaries and merge coordination; records lane status in STATE.md in the same directory and reclaims worktrees and branches after merge; once the feature passes acceptance, syncs the new or changed features from SPEC.md into README.md, CHANGELOG.md and the affected UI copy; touches other product code personally only for tiny changes of ≤10 lines not worth a handoff.",
       "kind": "coordinator",
       "delegateRole": "general",
       "isolation": "shared",
@@ -44,19 +44,19 @@
         }
       ],
       "fallbacks": [],
-      "reasoningPolicy": "默认 high；复杂架构拆分或棘手问题可将模型升至 xhigh / max。",
+      "reasoningPolicy": "Default high; raise to xhigh / max for complex architecture splits or hard problems.",
       "contractTemplate": null,
       "checklist": [
-        "在仓库外部运行目录起草 SPEC.md（不入 Git 历史），写清功能目标、涉及文件、文档与界面文案同步范围、风险和验证计划",
-        "提交方案后暂停，等待用户批准再写功能代码",
-        "获批后在交接简报中以绝对路径传递外部 SPEC.md（受限沙箱附章节摘要），按互不重叠的文件范围（Owned Paths）拆分功能并派发",
-        "功能验收通过后，对照外部 SPEC.md 更新或统筹收口涉及的 README.md、CHANGELOG.md 和界面文案，并在触及代码文案时重跑强制验收门禁"
+        "Draft SPEC.md in a run directory outside the repository (never in Git history), stating the feature goal, files involved, scope of doc and UI copy updates, risks and verification plan",
+        "Pause after submitting the plan, and wait for user approval before writing feature code",
+        "Once approved, pass the external SPEC.md by absolute path in the handoff brief (attach a section summary for restricted sandboxes), and split and dispatch the feature by non-overlapping file scopes (Owned Paths)",
+        "Once the feature passes acceptance, update or coordinate the wrap-up of the affected README.md, CHANGELOG.md and UI copy against the external SPEC.md, and re-run the mandatory acceptance gates when code copy changes"
       ]
     },
     {
       "id": "executor",
-      "name": "并行执行者",
-      "description": "可由 coordinator 多实例并行派发，负责独立 Worktree 内的功能开发、多文件重构、模块实现、测试补齐、文档同步与审查修复；动工前须只读查阅外部 SPEC.md 对应章节，严禁擅自修改 SPEC.md 或将其提交进 Git 仓库，遇必须偏离时立即上报协调员。",
+      "name": "Parallel Executor",
+      "description": "Can be dispatched by the coordinator as multiple parallel instances; handles feature development, multi-file refactors, module implementation, test coverage, doc sync and review fixes inside an isolated worktree; reads the relevant sections of the external SPEC.md read-only before starting, never modifies SPEC.md or commits it into the Git repository, and reports to the coordinator immediately when it must deviate.",
       "kind": "worker",
       "delegateRole": "implementation",
       "isolation": "worktree",
@@ -95,19 +95,19 @@
           }
         }
       ],
-      "reasoningPolicy": "默认 high；复杂模块或疑难修复可将模型升至 xhigh / max。",
+      "reasoningPolicy": "Default high; raise to xhigh / max for complex modules or difficult fixes.",
       "contractTemplate": "contract-implementation.md",
       "checklist": [
-        "动工前先阅读外部 SPEC.md 对应章节；发现必须偏离方案时立即停止并上报协调员，严禁擅自修改 SPEC.md 或将其提交进 Git 仓库",
-        "严格限制改动在 Owned Paths 内，不触碰 Forbidden Paths（含外部 SPEC.md 路径）",
-        "在当前 Worktree 跑通项目强制验收命令并原样粘贴最后 20 行输出",
-        "如改动 Web/HTTP/UI，使用分配端口完成预览自检后关闭服务与标签页"
+        "Read the relevant sections of the external SPEC.md before starting; stop and report to the coordinator immediately if the plan must be deviated from, and never modify SPEC.md or commit it into the Git repository",
+        "Keep changes strictly within Owned Paths and never touch Forbidden Paths (including the external SPEC.md path)",
+        "Run the project's mandatory acceptance commands in the current worktree and paste the last 20 lines of output verbatim",
+        "For Web/HTTP/UI changes, complete the preview self-check on the assigned port, then stop the server and close the tab"
       ]
     },
     {
       "id": "reviewer",
-      "name": "独立审查官",
-      "description": "强制执行写-审分离，以外部 SPEC.md 对应章节为审查基准，在全新上下文中独立只读审查核心/高风险交付（目标一致性、diff、涉及文件范围、风险缓解、验证计划与测试质量），亦可承接只读安全/架构第二意见。",
+      "name": "Independent Reviewer",
+      "description": "Enforces write-review separation: using the relevant sections of the external SPEC.md as the baseline, independently reviews core and high-risk deliveries read-only in a fresh context (goal alignment, diff, file scope, risk mitigations, verification plan and test quality), and can also give read-only security or architecture second opinions.",
       "kind": "reviewer",
       "delegateRole": "review",
       "isolation": "shared",
@@ -138,14 +138,14 @@
           }
         }
       ],
-      "reasoningPolicy": "审查默认 ultra（轻量文档或小改动可用 high / xhigh）。",
+      "reasoningPolicy": "Review defaults to ultra (high / xhigh is fine for light docs or small changes).",
       "contractTemplate": "contract-review.md",
       "checklist": [
-        "对标外部 SPEC.md：逐项核对实现是否满足 SPEC.md 的功能目标、涉及文件范围、风险缓解措施与验证计划",
-        "范围纪律：确认改动严格位于 Owned Paths 内且无多余编辑（未擅自修改 SPEC.md 或将其误提交进 Git 仓库）",
-        "正确性与边界：核对契约一致性、错误处理、边界条件与回归风险",
-        "安全与工程不变量：逐条核对项目红线与安全边界",
-        "测试质量：确认测试确定性、离线可复现且断言有效覆盖改动"
+        "Against the external SPEC.md: check item by item that the implementation meets SPEC.md's feature goal, file scope, risk mitigations and verification plan",
+        "Scope discipline: confirm changes stay strictly within Owned Paths with no extra edits (SPEC.md not modified or accidentally committed into the Git repository)",
+        "Correctness and edge cases: check contract consistency, error handling, edge conditions and regression risk",
+        "Security and engineering invariants: check the project's red lines and security boundaries one by one",
+        "Test quality: confirm tests are deterministic, reproducible offline and have assertions that meaningfully cover the change"
       ]
     }
   ]

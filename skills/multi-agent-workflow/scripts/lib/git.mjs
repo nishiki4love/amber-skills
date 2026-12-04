@@ -64,7 +64,7 @@ export function parseWorktreeList(porcelain) {
 export function resolveRepoIdentity(cwd = process.cwd()) {
   const top = runGit(['rev-parse', '--show-toplevel'], cwd);
   if (top.status !== 0) {
-    throw new Error(`当前目录不在 Git 仓库内: ${path.resolve(cwd)}`);
+    throw new Error(`Current directory is not inside a Git repository: ${path.resolve(cwd)}`);
   }
   const list = runGit(['worktree', 'list', '--porcelain'], cwd);
   const worktrees = list.status === 0 ? parseWorktreeList(list.stdout) : [];
