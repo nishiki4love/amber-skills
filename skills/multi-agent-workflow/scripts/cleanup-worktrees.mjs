@@ -4,7 +4,7 @@
 // 从不使用 --force：有未提交改动、未合入目标分支、被锁定的 worktree 一律跳过。
 // 主检出目录与协调员自己所在的 worktree 永远不会被回收。
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { isMainModule } from './lib/entry.mjs';
 import { canonicalPath, parseWorktreeList, runGit } from './lib/git.mjs';
 
 class UsageError extends Error {}
@@ -227,8 +227,7 @@ function printHuman(result) {
   }
 }
 
-const isDirectExecution =
-  process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
+const isDirectExecution = isMainModule(import.meta.url);
 
 if (isDirectExecution) {
   try {

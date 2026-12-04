@@ -3,7 +3,7 @@
 // 零 npm 依赖，git 调用一律 shell:false。
 import fs from 'node:fs';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { isMainModule } from './lib/entry.mjs';
 import { resolveRepoIdentity } from './lib/git.mjs';
 import { TEMPLATES_DIR, getGlobalConfigDir } from './lib/paths.mjs';
 
@@ -179,8 +179,7 @@ export function runRunState(argv = process.argv.slice(2), env = process.env, cwd
   return result;
 }
 
-const isDirectExecution =
-  process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
+const isDirectExecution = isMainModule(import.meta.url);
 
 if (isDirectExecution) {
   try {

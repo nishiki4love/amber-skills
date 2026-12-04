@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import fs from 'node:fs';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { isMainModule } from './lib/entry.mjs';
 import {
   fetchCapabilitiesFromT3,
   formatTarget,
@@ -305,8 +305,7 @@ export async function runInit(argv = process.argv.slice(2), env = process.env) {
   throw new Error('Missing action: specify --inspect, --apply, --from-default, --sync-roles or --export-capabilities.');
 }
 
-const isDirectExecution =
-  process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
+const isDirectExecution = isMainModule(import.meta.url);
 
 if (isDirectExecution) {
   runInit().catch((error) => {
