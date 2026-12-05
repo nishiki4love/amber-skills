@@ -56,11 +56,12 @@ npx skills add nishiki4love/amber-skills --skill multi-agent-workflow
 
 ### 团队配置
 
-配置按以下顺序取第一个存在的文件：
+配置分两层合并：
 
-1. 项目配置 `.multi-agent-workflow/team.json`
-2. 用户全局配置 `$MULTI_AGENT_WORKFLOW_HOME/team.json`（默认 `~/.config/multi-agent-workflow/team.json`）
-3. 内置配置 [config/team.default.json](skills/multi-agent-workflow/config/team.default.json)
+1. 基础层：用户全局配置 `$MULTI_AGENT_WORKFLOW_HOME/team.json`（默认 `~/.config/multi-agent-workflow/team.json`），没有全局配置时用内置配置 [config/team.default.json](skills/multi-agent-workflow/config/team.default.json)
+2. 项目层：`.multi-agent-workflow/team.json`，叠加在基础层之上
+
+项目文件只保存本项目新增的角色、同名覆盖的角色和 `excludeRoles`（在本项目隐藏的继承角色），全局角色不会复制进来，全局配置更新后项目自动跟随。项目文件写明 `"inherit": false` 时作为独立完整配置，不再读取全局。旧版项目文件如果整份复制了全局角色，可以用 `init.mjs --prune-inherited` 预演精简，确认后加 `--write`。
 
 内置配置包含三个角色：
 
@@ -96,11 +97,12 @@ npx skills add nishiki4love/amber-skills --skill multi-agent-workflow
 
 | 命令 | 作用 |
 | --- | --- |
-| `node <skill-dir>/scripts/init.mjs --inspect` | 检查生效配置与 T3 能力 |
-| `node <skill-dir>/scripts/init.mjs --scope project --from-default` | 用内置三角色配置初始化 |
-| `node <skill-dir>/scripts/init.mjs --scope project --apply -` | 从 stdin 校验并写入 `team.json` |
-| `node <skill-dir>/scripts/create-role.mjs --apply - --scaffold-contract` | 新增角色并生成专属契约模板 |
-| `node <skill-dir>/scripts/create-role.mjs --list` | 列出当前团队的全部角色 |
+| `node <skill-dir>/scripts/init.mjs --inspect` | 检查合并后的生效配置、每个角色的来源与 T3 能力 |
+| `node <skill-dir>/scripts/init.mjs --scope global --from-default` | 用内置三角色配置初始化全局配置 |
+| `node <skill-dir>/scripts/init.mjs --scope project --apply -` | 从 stdin 校验并写入项目叠加层 |
+| `node <skill-dir>/scripts/init.mjs --prune-inherited` | 预演移除项目文件里与全局相同的内容，加 `--write` 执行 |
+| `node <skill-dir>/scripts/create-role.mjs --apply - --scaffold-contract` | 在项目叠加层新增角色并生成专属契约模板，加 `--scope global` 则对所有项目生效 |
+| `node <skill-dir>/scripts/create-role.mjs --list` | 列出合并后的全部角色及来源 |
 | `node <skill-dir>/scripts/run-state.mjs --init <run-id> --base main` | 创建运行目录与 `STATE.md` |
 | `node <skill-dir>/scripts/run-state.mjs --list` | 列出本仓库的运行和未结束泳道 |
 | `node <skill-dir>/scripts/cleanup-worktrees.mjs --worktree <path>` | 预演回收已合入的泳道 |

@@ -75,23 +75,6 @@ export function resolveConfigPaths({ cwd = process.cwd(), scope = 'project', env
   };
 }
 
-/**
- * Discover active team.json in priority order:
- * 1. Project (<projectRoot>/.multi-agent-workflow/team.json)
- * 2. Global (~/.config/multi-agent-workflow/team.json or $MULTI_AGENT_WORKFLOW_HOME/team.json)
- * 3. Skill default (<skillRoot>/config/team.default.json)
- */
-export function discoverTeamConfig({ cwd = process.cwd(), env = process.env } = {}) {
-  const paths = resolveConfigPaths({ cwd, env });
-  if (fs.existsSync(paths.projectTeamFile)) {
-    return { scope: 'project', path: paths.projectTeamFile, paths };
-  }
-  if (fs.existsSync(paths.globalTeamFile)) {
-    return { scope: 'global', path: paths.globalTeamFile, paths };
-  }
-  return { scope: 'default', path: paths.defaultTeamFile, paths };
-}
-
 export function discoverCapabilitiesSnapshots({ cwd = process.cwd(), env = process.env } = {}) {
   const paths = resolveConfigPaths({ cwd, env });
   const candidates = [paths.projectSnapshotFile, paths.globalSnapshotFile];
