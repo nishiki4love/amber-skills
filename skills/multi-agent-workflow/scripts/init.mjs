@@ -10,7 +10,15 @@ import {
   loadCapabilities,
   saveCapabilitiesSnapshot,
 } from './lib/capabilities.mjs';
-import { discoverTeamConfig, resolveConfigPaths } from './lib/paths.mjs';
+import { resolveConfigPaths } from './lib/paths.mjs';
+import {
+  isStandaloneConfig,
+  loadBaseLayer,
+  loadEffectiveTeamConfig,
+  mergeTeamLayers,
+  normalizeOverlay,
+  pruneInheritedOverlay,
+} from './lib/config.mjs';
 import {
   loadDefaultTeamConfig,
   loadTeamConfigFile,
@@ -30,6 +38,8 @@ export function parseInitArgs(argv) {
     fromDefault: false,
     applyFile: null,
     syncRoles: false,
+    pruneInherited: false,
+    write: false,
     syncSkillRoles: true,
     json: false,
     help: false,
@@ -59,6 +69,10 @@ export function parseInitArgs(argv) {
       args.applyFile = argv[++i] || null;
     } else if (token === '--sync-roles') {
       args.syncRoles = true;
+    } else if (token === '--prune-inherited') {
+      args.pruneInherited = true;
+    } else if (token === '--write') {
+      args.write = true;
     } else if (token === '--no-sync-skill-roles') {
       args.syncSkillRoles = false;
     } else if (token === '--json') {
@@ -79,13 +93,20 @@ Usage:
 
 Options:
   --scope <project|global>        Config scope (default project: .multi-agent-workflow/team.json)
+                                  A project team.json is an overlay on the global config (or the built-in
+                                  default when there is no global config). It only stores project-specific
+                                  roles, overrides and excludeRoles. Set "inherit": false for a standalone file.
   --cwd <dir>                     Target project directory (default: current working directory)
   --capabilities <file>           Read T3 capabilities from the given JSON file
   --export-capabilities [file]    Fetch capabilities from the current T3 environment and save a JSON snapshot
   --inspect                       Inspect the effective team.json and T3 capabilities
   --from-default                  Initialize team.json from the default three-role config
+                                  (with --scope project it writes a standalone file, "inherit": false)
   --apply <file|->                Validate and write team.json from a JSON file or stdin ("-")
-  --sync-roles                    Regenerate roles.md from the current team.json
+                                  (with --scope project the JSON is stored as an overlay unless "inherit": false)
+  --sync-roles                    Regenerate roles.md from the effective (merged) config
+  --prune-inherited [--write]     Project scope: list overlay entries identical to the base config
+                                  (for example roles copied from global); --write removes them
   --no-sync-skill-roles           Do not sync references/roles.md in the skill directory
   --json                          Print results as JSON
   -h, --help                      Show help
@@ -100,7 +121,10 @@ function readJsonInput(filePathOrDash) {
   return JSON.parse(raw);
 }
 
-export function syncRolesDocs(config, paths, { syncSkillRoles = true } = {}) {
+/**
+ * 用生效配置生成 roles.md。项目叠加层场景下传入 layers 和 roleSources，文档会标明每个角色来自哪一层。
+ */
+export function syncRolesDocs(config, paths, { syncSkillRoles = true, layers = null, roleSources = null } = {}) {
   const relativeConfigPath =
     paths.scope === 'project'
       ? path.relative(paths.projectRoot, paths.teamFile) || '.multi-agent-workflow/team.json'
@@ -109,6 +133,8 @@ export function syncRolesDocs(config, paths, { syncSkillRoles = true } = {}) {
   const markdown = renderRolesMarkdown(config, {
     scope: paths.scope,
     configPath: relativeConfigPath,
+    layers,
+    roleSources,
   });
 
   fs.mkdirSync(path.dirname(paths.rolesMdFile), { recursive: true });
@@ -172,8 +198,8 @@ export async function runInit(argv = process.argv.slice(2), env = process.env) {
   }
 
   if (args.inspect) {
-    const discovered = discoverTeamConfig({ cwd: args.cwd, env });
-    const config = loadTeamConfigFile(discovered.path);
+    const effective = loadEffectiveTeamConfig({ cwd: args.cwd, env });
+    const { config } = effective;
     const capResult = loadCapabilities({
       capabilitiesFile: args.capabilitiesFile,
       cwd: args.cwd,
@@ -183,8 +209,10 @@ export async function runInit(argv = process.argv.slice(2), env = process.env) {
     const summary = {
       ok: validation.valid,
       activeConfig: {
-        scope: discovered.scope,
-        path: discovered.path,
+        scope: effective.scope,
+        path: effective.path,
+        standalone: effective.standalone,
+        layers: effective.layers,
       },
       capabilities: {
         source: capResult.source,
@@ -199,6 +227,7 @@ export async function runInit(argv = process.argv.slice(2), env = process.env) {
       },
       roles: config.roles.map((r) => ({
         id: r.id,
+        source: effective.roleSources[r.id] || null,
         name: r.name,
         kind: r.kind,
         delegateRole: r.delegateRole,
@@ -215,6 +244,11 @@ export async function runInit(argv = process.argv.slice(2), env = process.env) {
       console.log(JSON.stringify(summary, null, 2));
     } else {
       console.log(`Active config (${summary.activeConfig.scope}): ${summary.activeConfig.path}`);
+      if (summary.activeConfig.layers.length > 1) {
+        console.log(
+          `Merged layers: ${summary.activeConfig.layers.map((l) => `${l.scope} ${l.path}`).join(' + ')}`,
+        );
+      }
       console.log(`Capabilities source: ${summary.capabilities.source}${summary.capabilities.sourcePath ? ` (${summary.capabilities.sourcePath})` : ''}`);
       if (summary.capabilities.runnableProviders.length > 0) {
         console.log(
@@ -226,7 +260,7 @@ export async function runInit(argv = process.argv.slice(2), env = process.env) {
       console.log('Configured roles:');
       for (const role of summary.roles) {
         console.log(
-          `  - ${role.id} (${role.name}, ${role.delegateRole}/${role.isolation}): ${role.targets
+          `  - ${role.id} [${role.source}] (${role.name}, ${role.delegateRole}/${role.isolation}): ${role.targets
             .map((t) => formatTarget(t))
             .join(' | ')}`,
         );
@@ -244,18 +278,25 @@ export async function runInit(argv = process.argv.slice(2), env = process.env) {
   }
 
   if (args.syncRoles) {
-    const discovered = discoverTeamConfig({ cwd: args.cwd, env });
-    const config = loadTeamConfigFile(discovered.path);
-    const effectiveScope = discovered.scope === 'global' ? 'global' : 'project';
+    const effective = loadEffectiveTeamConfig({ cwd: args.cwd, env });
+    const effectiveScope = effective.scope === 'global' ? 'global' : 'project';
     const targetPaths = resolveConfigPaths({ cwd: args.cwd, scope: effectiveScope, env });
-    const syncedFiles = syncRolesDocs(config, targetPaths, { syncSkillRoles: args.syncSkillRoles });
-    const result = { ok: true, configPath: discovered.path, syncedFiles };
+    const syncedFiles = syncRolesDocs(effective.config, targetPaths, {
+      syncSkillRoles: args.syncSkillRoles,
+      layers: effective.layers,
+      roleSources: effective.roleSources,
+    });
+    const result = { ok: true, configPath: effective.path, layers: effective.layers, syncedFiles };
     if (args.json) {
       console.log(JSON.stringify(result, null, 2));
     } else {
-      console.log(`Synced role docs from ${discovered.path}: ${syncedFiles.join(', ')}`);
+      console.log(`Synced role docs from ${effective.path}: ${syncedFiles.join(', ')}`);
     }
     return result;
+  }
+
+  if (args.pruneInherited) {
+    return pruneProjectOverlay(args, env);
   }
 
   if (args.fromDefault || args.applyFile) {
@@ -269,17 +310,26 @@ export async function runInit(argv = process.argv.slice(2), env = process.env) {
       saveCapabilitiesSnapshot(capResult.capabilities, paths.snapshotFile);
     }
 
+    // 项目作用域默认写入叠加层：只保存传入的内容，校验时与基础层合并
+    if (paths.scope === 'project' && !args.fromDefault && !isStandaloneConfig(rawConfig)) {
+      return applyProjectOverlay(rawConfig, paths, capResult, args);
+    }
+
     const validation = validateTeamConfig(rawConfig, { capabilities: capResult.capabilities });
     if (!validation.valid) {
       const errMsg = `Team config validation failed:\n${validation.errors.map((e) => `  - ${e}`).join('\n')}`;
       throw new Error(errMsg);
     }
 
-    const saved = saveTeamConfigFile(paths.teamFile, validation.normalized);
+    // 项目作用域的完整配置显式标记为独立文件，避免被当作叠加层
+    const toSave =
+      paths.scope === 'project' ? { ...validation.normalized, inherit: false } : validation.normalized;
+    const saved = saveTeamConfigFile(paths.teamFile, toSave);
     const syncedFiles = syncRolesDocs(saved, paths, { syncSkillRoles: args.syncSkillRoles });
     const result = {
       ok: true,
       scope: paths.scope,
+      standalone: paths.scope === 'project',
       teamFile: paths.teamFile,
       snapshotFile: capResult.source === 't3-live' ? paths.snapshotFile : capResult.sourcePath,
       capabilitiesSource: capResult.source,
@@ -302,7 +352,120 @@ export async function runInit(argv = process.argv.slice(2), env = process.env) {
   }
 
   printHelp();
-  throw new Error('Missing action: specify --inspect, --apply, --from-default, --sync-roles or --export-capabilities.');
+  throw new Error(
+    'Missing action: specify --inspect, --apply, --from-default, --sync-roles, --prune-inherited or --export-capabilities.',
+  );
+}
+
+/** 把项目 JSON 作为叠加层写入：与基础层合并后校验，只保存项目自己的内容 */
+function applyProjectOverlay(rawConfig, paths, capResult, args) {
+  const overlay = normalizeOverlay(rawConfig);
+  const base = loadBaseLayer(paths);
+  const merged = mergeTeamLayers(base.config, overlay, base.scope);
+  const validation = validateTeamConfig(merged.config, { capabilities: capResult.capabilities });
+  if (!validation.valid) {
+    throw new Error(
+      `Merged team config validation failed:\n${validation.errors.map((e) => `  - ${e}`).join('\n')}`,
+    );
+  }
+
+  saveTeamConfigFile(paths.teamFile, overlay);
+  const layers = [
+    { scope: base.scope, path: base.path },
+    { scope: 'project', path: paths.teamFile },
+  ];
+  const syncedFiles = syncRolesDocs(validation.normalized, paths, {
+    syncSkillRoles: args.syncSkillRoles,
+    layers,
+    roleSources: merged.roleSources,
+  });
+  const projectRoles = overlay.roles.map((r) => `${r.id} (${merged.roleSources[r.id]})`);
+  const result = {
+    ok: true,
+    scope: 'project',
+    standalone: false,
+    teamFile: paths.teamFile,
+    baseConfig: { scope: base.scope, path: base.path },
+    snapshotFile: capResult.source === 't3-live' ? paths.snapshotFile : capResult.sourcePath,
+    capabilitiesSource: capResult.source,
+    syncedFiles,
+    warnings: validation.warnings,
+    projectRoles,
+    roleCount: validation.normalized.roles.length,
+  };
+
+  if (args.json) {
+    console.log(JSON.stringify(result, null, 2));
+  } else {
+    console.log(
+      `Wrote project overlay: ${paths.teamFile} (${overlay.roles.length} project roles, ${result.roleCount} effective roles on top of ${base.scope} ${base.path})`,
+    );
+    console.log(`Synced role docs: ${syncedFiles.join(', ')}`);
+    if (validation.warnings.length > 0) {
+      console.log('Notes:');
+      validation.warnings.forEach((w) => console.log(`  - ${w}`));
+    }
+  }
+  return result;
+}
+
+/** 精简项目叠加层：移除与基础层完全相同的角色和字段，默认只预演 */
+function pruneProjectOverlay(args, env) {
+  const paths = resolveConfigPaths({ cwd: args.cwd, scope: 'project', env });
+  if (!fs.existsSync(paths.teamFile)) {
+    throw new Error(`No project config at ${paths.teamFile}; nothing to prune.`);
+  }
+  const raw = loadTeamConfigFile(paths.teamFile);
+  const base = loadBaseLayer(paths);
+  const { overlay, removedRoles, removedFields } = pruneInheritedOverlay(normalizeOverlay(raw), base.config);
+  const changed = removedRoles.length > 0 || removedFields.length > 0 || isStandaloneConfig(raw);
+
+  let syncedFiles = [];
+  if (args.write && changed) {
+    const merged = mergeTeamLayers(base.config, overlay, base.scope);
+    const validation = validateTeamConfig(merged.config);
+    if (!validation.valid) {
+      throw new Error(
+        `Pruned config would be invalid:\n${validation.errors.map((e) => `  - ${e}`).join('\n')}`,
+      );
+    }
+    saveTeamConfigFile(paths.teamFile, overlay);
+    syncedFiles = syncRolesDocs(validation.normalized, paths, {
+      syncSkillRoles: args.syncSkillRoles,
+      layers: [
+        { scope: base.scope, path: base.path },
+        { scope: 'project', path: paths.teamFile },
+      ],
+      roleSources: merged.roleSources,
+    });
+  }
+
+  const result = {
+    ok: true,
+    dryRun: !args.write,
+    teamFile: paths.teamFile,
+    baseConfig: { scope: base.scope, path: base.path },
+    wasStandalone: isStandaloneConfig(raw),
+    removedRoles,
+    removedFields,
+    keptRoles: overlay.roles.map((r) => r.id),
+    syncedFiles,
+  };
+  if (args.json) {
+    console.log(JSON.stringify(result, null, 2));
+  } else {
+    console.log(`${args.write ? 'Pruned' : 'Dry run for'} ${paths.teamFile} against ${base.scope} ${base.path}`);
+    if (result.wasStandalone) {
+      console.log('  - "inherit": false removed; the file becomes an overlay');
+    }
+    console.log(`  - Roles identical to base: ${removedRoles.join(', ') || 'none'}`);
+    console.log(`  - Fields identical to base: ${removedFields.join(', ') || 'none'}`);
+    console.log(`  - Project roles kept: ${result.keptRoles.join(', ') || 'none'}`);
+    if (!args.write && changed) {
+      console.log('Re-run with --write to apply.');
+    }
+  }
+  return result;
 }
 
 const isDirectExecution = isMainModule(import.meta.url);

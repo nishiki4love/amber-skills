@@ -56,11 +56,12 @@ To install manually, copy the whole `skills/multi-agent-workflow/` folder, keepi
 
 ### Team Configuration
 
-The first config file that exists wins, in this order:
+Config is merged from two layers:
 
-1. Project config `.multi-agent-workflow/team.json`
-2. User-global config `$MULTI_AGENT_WORKFLOW_HOME/team.json` (default `~/.config/multi-agent-workflow/team.json`)
-3. Built-in config [config/team.default.json](skills/multi-agent-workflow/config/team.default.json)
+1. Base layer: the user-global config `$MULTI_AGENT_WORKFLOW_HOME/team.json` (default `~/.config/multi-agent-workflow/team.json`), or the built-in config [config/team.default.json](skills/multi-agent-workflow/config/team.default.json) when there is no global file
+2. Project layer: `.multi-agent-workflow/team.json`, applied on top of the base
+
+The project file stores only the roles this project adds, same-id overrides and `excludeRoles` (inherited roles hidden in this project). Global roles are never copied in, so changes to the global config reach every project. A project file with `"inherit": false` is a standalone config that ignores the global one. If an older project file copied the global roles, dry-run `init.mjs --prune-inherited` and add `--write` once you approve.
 
 The built-in config defines three roles:
 
@@ -96,11 +97,12 @@ All scripts run from the target project root. `<skill-dir>` is the directory tha
 
 | Command | Result |
 | --- | --- |
-| `node <skill-dir>/scripts/init.mjs --inspect` | Inspect the effective config and T3 capabilities |
-| `node <skill-dir>/scripts/init.mjs --scope project --from-default` | Initialize from the built-in three-role config |
-| `node <skill-dir>/scripts/init.mjs --scope project --apply -` | Validate and write `team.json` from stdin |
-| `node <skill-dir>/scripts/create-role.mjs --apply - --scaffold-contract` | Add a role and generate its contract template |
-| `node <skill-dir>/scripts/create-role.mjs --list` | List every role in the current team |
+| `node <skill-dir>/scripts/init.mjs --inspect` | Inspect the merged config, each role's source and T3 capabilities |
+| `node <skill-dir>/scripts/init.mjs --scope global --from-default` | Initialize the global config from the built-in three-role config |
+| `node <skill-dir>/scripts/init.mjs --scope project --apply -` | Validate and write the project overlay from stdin |
+| `node <skill-dir>/scripts/init.mjs --prune-inherited` | Dry-run removing project entries identical to the global config; add `--write` to apply |
+| `node <skill-dir>/scripts/create-role.mjs --apply - --scaffold-contract` | Add a role to the project overlay and generate its contract template; add `--scope global` for every project |
+| `node <skill-dir>/scripts/create-role.mjs --list` | List every role in the merged team and where it comes from |
 | `node <skill-dir>/scripts/run-state.mjs --init <run-id> --base main` | Create the run directory and `STATE.md` |
 | `node <skill-dir>/scripts/run-state.mjs --list` | List this repository's runs and open lanes |
 | `node <skill-dir>/scripts/cleanup-worktrees.mjs --worktree <path>` | Dry-run cleanup of merged lanes |
