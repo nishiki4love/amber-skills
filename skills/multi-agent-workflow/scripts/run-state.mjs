@@ -14,7 +14,9 @@ export const RUN_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/;
 const CLOSED_LANE_STATES = new Set(['Reclaimed', 'Cancelled', '已回收', '已取消']);
 
 const USAGE = `Usage:
-  node run-state.mjs --init <run-id> [--base <branch>] [--json]  Create STATE.md in the run directory from the template (never overwrites)
+  node run-state.mjs --init <run-id> [--base <branch>] [--light] [--json]
+                                                                 Create STATE.md in the run directory from the template (never overwrites);
+                                                                 --light marks a light lane: no SPEC.md, the plan lives in STATE.md
   node run-state.mjs --path <run-id> [--json]                    Print absolute paths of the run directory, SPEC.md and STATE.md
   node run-state.mjs --list [--json]                             List this repository's runs and open lane counts (most recent first)
 
@@ -22,7 +24,7 @@ Run directory: $MULTI_AGENT_WORKFLOW_HOME/runs/<repo-name>/<run-id>/ (defaults t
 Suggested run-id format: <YYYYMMDD>-<short-topic>, for example 20261204-auth-refactor`;
 
 function parseArgs(argv) {
-  const args = { mode: null, runId: null, base: 'main', json: false };
+  const args = { mode: null, runId: null, base: 'main', light: false, json: false };
   for (let i = 0; i < argv.length; i += 1) {
     const token = argv[i];
     if (token === '--init' || token === '--path') {
@@ -32,6 +34,8 @@ function parseArgs(argv) {
       args.mode = 'list';
     } else if (token === '--base') {
       args.base = argv[++i] ?? 'main';
+    } else if (token === '--light') {
+      args.light = true;
     } else if (token === '--json') {
       args.json = true;
     } else if (token === '--help' || token === '-h') {
@@ -67,7 +71,19 @@ function formatNow() {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
 }
 
-export function initRunState(runId, { cwd = process.cwd(), env = process.env, base = 'main' } = {}) {
+// 轻量泳道的方案直接写在 STATE.md 里，不单独起草 SPEC.md
+const LIGHT_PLAN_SECTION = `
+## Light Plan
+
+Light lane: one read-write lane, at most 3 files, none of the full-flow triggers in SKILL.md. Fill this in before asking for approval; the brief inlines it. If the scope grows past the light-lane limits, stop, draft SPEC.md and switch to the full flow.
+
+- Goal: <one sentence>
+- Files: <at most 3 paths>
+- Done criteria and verification: <commands and checks>
+- Approval: <user's words, or "pending">
+`;
+
+export function initRunState(runId, { cwd = process.cwd(), env = process.env, base = 'main', light = false } = {}) {
   const paths = resolveRunPaths(runId, { cwd, env });
   fs.mkdirSync(paths.runDir, { recursive: true });
   if (fs.existsSync(paths.statePath)) {
@@ -82,7 +98,11 @@ export function initRunState(runId, { cwd = process.cwd(), env = process.env, ba
     DISPATCH_BRANCH: paths.repo.branch || 'unknown',
     DISPATCH_SHA: paths.repo.headSha || 'unknown',
     BASE_BRANCH: base,
-    SPEC_PATH: paths.specPath,
+    TIER: light ? 'light' : 'full',
+    SPEC_LINE: light
+      ? 'SPEC: not used (light lane; see Light Plan below)'
+      : `SPEC: \`${paths.specPath}\` (approval status: pending)`,
+    LIGHT_PLAN_SECTION: light ? LIGHT_PLAN_SECTION : '',
     CREATED_AT: formatNow(),
   };
   const content = template.replace(/\{\{([A-Z_]+)\}\}/g, (match, key) =>
@@ -90,7 +110,7 @@ export function initRunState(runId, { cwd = process.cwd(), env = process.env, ba
   );
   // wx：并发初始化时不覆盖对方已写入的文件
   fs.writeFileSync(paths.statePath, content, { encoding: 'utf8', flag: 'wx' });
-  return { ...summarize(paths), created: true };
+  return { ...summarize(paths), tier: light ? 'light' : 'full', created: true };
 }
 
 function summarize(paths) {
@@ -135,12 +155,15 @@ export function listRuns({ cwd = process.cwd(), env = process.env } = {}) {
     const statePath = path.join(runDir, 'STATE.md');
     const specPath = path.join(runDir, 'SPEC.md');
     const mtimes = [statePath, specPath].filter((p) => fs.existsSync(p)).map((p) => fs.statSync(p).mtimeMs);
-    const lanes = fs.existsSync(statePath) ? parseLaneStates(fs.readFileSync(statePath, 'utf8')) : [];
+    const stateText = fs.existsSync(statePath) ? fs.readFileSync(statePath, 'utf8') : '';
+    const lanes = stateText ? parseLaneStates(stateText) : [];
+    const tierMatch = stateText.match(/^- Process tier: `(light|full)`/m);
     runs.push({
       runId: entry.name,
       runDir,
       hasSpec: fs.existsSync(specPath),
       hasState: fs.existsSync(statePath),
+      tier: tierMatch ? tierMatch[1] : 'full',
       updatedAt: mtimes.length ? new Date(Math.max(...mtimes)).toISOString() : null,
       laneCount: lanes.length,
       openLanes: lanes.filter((l) => !CLOSED_LANE_STATES.has(l.state)).map((l) => l.lane),
@@ -157,7 +180,7 @@ export function runRunState(argv = process.argv.slice(2), env = process.env, cwd
     return null;
   }
   let result;
-  if (args.mode === 'init') result = initRunState(args.runId, { cwd, env, base: args.base });
+  if (args.mode === 'init') result = initRunState(args.runId, { cwd, env, base: args.base, light: args.light });
   else if (args.mode === 'path') result = { ...summarize(resolveRunPaths(args.runId, { cwd, env })) };
   else result = listRuns({ cwd, env });
 
@@ -168,7 +191,7 @@ export function runRunState(argv = process.argv.slice(2), env = process.env, cwd
     if (result.runs.length === 0) console.log('  (no runs yet)');
     for (const run of result.runs) {
       const open = run.openLanes.length ? `open lanes ${run.openLanes.length}: ${run.openLanes.join(', ')}` : 'no open lanes';
-      console.log(`  - ${run.runId}  updated ${run.updatedAt ?? 'unknown'}  SPEC:${run.hasSpec ? 'yes' : 'no'}  STATE:${run.hasState ? 'yes' : 'no'}  ${open}`);
+      console.log(`  - ${run.runId}  [${run.tier}]  updated ${run.updatedAt ?? 'unknown'}  SPEC:${run.hasSpec ? 'yes' : 'no'}  STATE:${run.hasState ? 'yes' : 'no'}  ${open}`);
     }
   } else {
     if (args.mode === 'init') console.log(result.created ? 'Created STATE.md' : 'STATE.md already exists, not overwritten');

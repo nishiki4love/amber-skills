@@ -5,14 +5,14 @@ Role: `{{ROLE_ID}}`: {{ROLE_NAME}} (read-write implementation, isolated worktree
 Goal: <one sentence stating the verifiable result to deliver this time>
 Context:
 - Repository path and workspace: <repository path, branch or worktree path>
-- Settled decisions and specs: <confirmed design decisions, absolute path of the external `SPEC.md` (for example `~/.config/multi-agent-workflow/runs/<repo>/<run-id>/SPEC.md`) and the relevant sections; if the sandbox cannot read external paths, attach a key summary directly>
+- Settled decisions and specs: <confirmed design decisions, absolute path of the external `SPEC.md` (for example `~/.config/multi-agent-workflow/runs/<repo>/<run-id>/SPEC.md`) and the relevant sections; if the sandbox cannot read external paths, attach a key summary directly. Light lane: paste the Light Plan from `STATE.md` here instead>
 - Writable lane (Owned Paths):
   - `your_owned_path_1`
   - `your_owned_path_2`
 - Project engineering and security invariants: <extracted from the project's AGENTS.md or code conventions>
 - Dedicated preview port (only for Web/HTTP/UI work): port `your_preview_port` (different for each parallel lane), start command `your_single_port_start_command`
 Done criteria:
-- Read the relevant sections of the external `SPEC.md` before starting; the implementation strictly matches its feature goal, risk mitigations and verification plan
+- Read the relevant sections of the external `SPEC.md` (light lane: the inlined Light Plan) before starting; the implementation strictly matches its feature goal, risk mitigations and verification plan
 - Functional and edge-case acceptance criteria: <criteria that can be checked one by one>
 {{ROLE_CHECKLIST}}
 - Run `your_mandatory_gate_command` in the current worktree; exit code is `0` and all tests pass

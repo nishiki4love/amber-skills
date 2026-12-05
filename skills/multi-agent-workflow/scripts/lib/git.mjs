@@ -5,9 +5,16 @@ import path from 'node:path';
 /**
  * 以 shell:false 调用系统 git，返回去掉首尾空白的输出。
  * 不抛异常，由调用方按 status 判断成败。
+ * input 用于把上一条命令的输出喂给 git patch-id 这类读 stdin 的子命令。
  */
-export function runGit(args, cwd) {
-  const res = spawnSync('git', args, { cwd, encoding: 'utf8', shell: false });
+export function runGit(args, cwd, { input } = {}) {
+  const res = spawnSync('git', args, {
+    cwd,
+    encoding: 'utf8',
+    shell: false,
+    maxBuffer: 256 * 1024 * 1024,
+    ...(input === undefined ? {} : { input }),
+  });
   return {
     status: typeof res.status === 'number' ? res.status : 1,
     stdout: (res.stdout || '').trim(),
@@ -83,4 +90,57 @@ export function resolveRepoIdentity(cwd = process.cwd()) {
     branch: branch.status === 0 ? branch.stdout : null,
     worktrees,
   };
+}
+
+/** 把 `git patch-id --stable` 的输出解析成 patch-id 集合。 */
+function patchIds(patchText, cwd) {
+  if (!patchText) return new Set();
+  const res = runGit(['patch-id', '--stable'], cwd, { input: `${patchText}\n` });
+  if (res.status !== 0 || !res.stdout) return new Set();
+  return new Set(res.stdout.split('\n').map((line) => line.split(' ')[0]).filter(Boolean));
+}
+
+// 两边生成补丁时必须用同一组参数，patch-id 才可比较
+const PATCH_FLAGS = ['--no-color', '--no-ext-diff', '--no-renames', '--binary'];
+
+/**
+ * 判断 sha 指向的提交是否已经进入 baseSha，全部只读，不写任何对象。
+ * 依次识别三种合入方式：
+ *   ancestor 普通合并或快进，sha 是 baseSha 的祖先
+ *   rebase   变基或 cherry-pick 合入，分支上每个提交都能在目标分支找到等价补丁
+ *   squash   压缩合并，分支相对分叉点的整体 diff 与目标分支上某一个提交的补丁等价
+ * 冲突解决后才合入的压缩提交补丁不同，会判为未合入，宁可漏报也不误删。
+ */
+export function detectMerge(sha, baseSha, cwd) {
+  if (!sha) return { merged: false, via: null, detail: 'no head' };
+  if (runGit(['merge-base', '--is-ancestor', sha, baseSha], cwd).status === 0) {
+    return { merged: true, via: 'ancestor', detail: 'head is an ancestor of the target' };
+  }
+
+  // git cherry：以 "-" 开头的行表示目标分支已有等价补丁
+  const cherry = runGit(['cherry', baseSha, sha], cwd);
+  if (cherry.status === 0 && cherry.stdout) {
+    const lines = cherry.stdout.split('\n').filter(Boolean);
+    if (lines.length > 0 && lines.every((line) => line.startsWith('-'))) {
+      return { merged: true, via: 'rebase', detail: `all ${lines.length} commit(s) have equivalent patches in the target` };
+    }
+  }
+
+  const mb = runGit(['merge-base', baseSha, sha], cwd);
+  if (mb.status !== 0 || !mb.stdout) return { merged: false, via: null, detail: 'no merge base with the target' };
+  const branchDiff = runGit(['diff', ...PATCH_FLAGS, mb.stdout, sha], cwd);
+  if (branchDiff.status !== 0 || !branchDiff.stdout) {
+    return { merged: false, via: null, detail: 'branch has no diff against its merge base' };
+  }
+  const branchIds = patchIds(branchDiff.stdout, cwd);
+  if (branchIds.size === 0) return { merged: false, via: null, detail: 'could not compute branch patch-id' };
+  const baseLog = runGit(['log', '-p', '--no-merges', '--format=commit %H', ...PATCH_FLAGS, `${mb.stdout}..${baseSha}`], cwd);
+  if (baseLog.status === 0 && baseLog.stdout) {
+    const baseIds = patchIds(baseLog.stdout, cwd);
+    const [branchId] = branchIds;
+    if (baseIds.has(branchId)) {
+      return { merged: true, via: 'squash', detail: 'branch diff matches a squash commit in the target' };
+    }
+  }
+  return { merged: false, via: null, detail: 'no ancestor, rebase or squash evidence' };
 }

@@ -73,13 +73,23 @@ npx skills add nishiki4love/amber-skills --skill multi-agent-workflow
 
 内置配置里的模型只是示例。请先运行初始化，把角色绑定到你本机实际可用的模型。需要更多角色时，让 AI 按 multi-agent-workflow 新建角色，它会生成专属的交接契约模板。
 
+### 三档流程
+
+| 档位 | 适用范围 | 做法 |
+| --- | --- | --- |
+| 直接完成 | 单个文件、10 行以内 | 协调员自己改完并验证，不建运行目录 |
+| 轻量泳道 | 一条泳道、最多 3 个文件、不触碰公共契约、依赖、构建或 CI 配置、迁移和安全敏感代码 | 方案写进 `STATE.md` 的 Light Plan，不单独起草 `SPEC.md`；你在需求里已经说清改什么并让它直接做，就算批准 |
+| 完整流程 | 其余情况 | 按下面的步骤走 |
+
+轻量泳道一旦超出范围，协调员会停下来补写 `SPEC.md`，等你批准后转入完整流程。
+
 ### 一次完整运行
 
 1. **方案先行**：协调员在仓库外的运行目录起草 `SPEC.md`，写明目标、涉及文件、风险和验证计划，然后暂停等你批准。
 2. **拆分泳道**：获批后按互不重叠的 `Owned Paths` 派发，公共类型、依赖和构建配置先串行合入基线。
-3. **独立审查**：`requiresReview` 角色的交付交给审查角色，每次审查都是全新任务。实质性修复发回原执行者，在原分支交回新 head。
+3. **独立审查**：`requiresReview` 角色的交付交给审查角色，每次审查都是全新任务。派发前给审查官能接触的 checkout 拍快照，收到结论后比对，发现写入就驳回。实质性修复发回原执行者，在原分支交回新 head。
 4. **验收与汇报**：核对实际命令、退出码和测试输出最后 20 行。汇报分为 Done、Waiting / Needs approval、Failed / Blocked 三块。
-5. **合入与回收**：经你同意后合入，再预演、报批并回收泳道 Worktree 与分支。
+5. **合入与回收**：经你同意后合入，再预演、报批并回收泳道 Worktree 与分支。普通合并、变基合入和压缩合并都能识别；T3 管理的 Worktree 要等所属子会话结束并 settle 才会回收。
 
 `SPEC.md` 与 `STATE.md` 都放在 `~/.config/multi-agent-workflow/runs/<repo-name>/<run-id>/`，不会进入 Git 历史。`STATE.md` 是泳道状态和熔断计数的唯一台账。
 
@@ -90,6 +100,7 @@ npx skills add nishiki4love/amber-skills --skill multi-agent-workflow
 - **委派深度**：子角色默认不得再委派（`Depth ≤ 1`），也不能反向派发任务给协调员。
 - **不轮询**：异步任务等待 T3 系统通知，不使用 `sleep` 或定时器。
 - **端口隔离**：涉及 Web、HTTP 或 UI 的并行泳道各用独立端口做预览验收。
+- **只读校验**：T3 没有只读子任务模式，`runtimeMode` 收窄后只会暂停等人批准。只读角色靠派发前后的快照比对来约束，被 `.gitignore` 忽略的构建产物不计入。
 
 ### 脚本参考
 
@@ -104,9 +115,10 @@ npx skills add nishiki4love/amber-skills --skill multi-agent-workflow
 | `node <skill-dir>/scripts/init.mjs --prune-inherited` | 预演移除项目文件里与全局相同的内容，加 `--write` 执行 |
 | `node <skill-dir>/scripts/create-role.mjs --apply - --scaffold-contract` | 在项目叠加层新增角色并生成专属契约模板，加 `--scope global` 则对所有项目生效 |
 | `node <skill-dir>/scripts/create-role.mjs --list` | 列出合并后的全部角色及来源 |
-| `node <skill-dir>/scripts/run-state.mjs --init <run-id> --base main` | 创建运行目录与 `STATE.md` |
+| `node <skill-dir>/scripts/run-state.mjs --init <run-id> --base main` | 创建运行目录与 `STATE.md`，加 `--light` 创建轻量泳道 |
 | `node <skill-dir>/scripts/run-state.mjs --list` | 列出本仓库的运行和未结束泳道 |
-| `node <skill-dir>/scripts/cleanup-worktrees.mjs --worktree <path>` | 预演回收已合入的泳道 |
+| `node <skill-dir>/scripts/readonly-guard.mjs --record <run-id> --label <label> --path <dir>` | 派发只读角色前给 checkout 拍快照，交付后用 `--verify` 比对 |
+| `node <skill-dir>/scripts/cleanup-worktrees.mjs --thread-state <file> --worktree <path>` | 预演回收已合入的泳道，T3 管理的 Worktree 需要附上子会话状态 |
 | `node <skill-dir>/scripts/cleanup-worktrees.mjs --scan` | 只读扫描 `t3/` 历史残留 |
 
 每个脚本都支持 `--help` 和 `--json`。
@@ -116,7 +128,8 @@ npx skills add nishiki4love/amber-skills --skill multi-agent-workflow
 - **依赖 T3 Code**：委派、审查与子会话管理基于 T3 工具，其他环境只能使用聊天模式。
 - **模型可用性因人而异**：内置模型 ID 仅作示例，实际可用模型以 `orchestrator_capabilities` 返回为准。
 - **验收依赖项目本身**：门禁命令、测试和预览启动方式取自项目文档与脚本，项目缺少这些时验收证据会相应减少。
-- **小改动不必启用**：单文件 10 行以内的改动由协调员直接完成，团队流程只在值得拆分时才划算。
+- **小改动不必启用**：单文件 10 行以内的改动由协调员直接完成，三个文件以内的单泳道改动走轻量流程，完整流程只在值得拆分时才划算。
+- **压缩合并有盲区**：合入时解决过冲突的压缩提交无法由 git 证明已合入，需要协调员核实 PR 后用 `--merged-pr` 提供证据。
 
 ### 文件入口
 
@@ -125,6 +138,16 @@ npx skills add nishiki4love/amber-skills --skill multi-agent-workflow
 - [references/guardrails.md](skills/multi-agent-workflow/references/guardrails.md)：泳道防撞、熔断手册、收件箱格式、审批红线
 - [references/contracts.md](skills/multi-agent-workflow/references/contracts.md)：七字段交接简报与契约模板选择
 - [references/roles.md](skills/multi-agent-workflow/references/roles.md)：按内置默认配置生成的角色目录与 `delegate_task` 示例，实际配置用 `--show-roles` 查看
+
+## 测试
+
+测试放在仓库根目录的 `test/` 下，不会随 Skill 一起安装。需要 Node.js 22 及以上，没有 npm 依赖：
+
+```sh
+npm test
+```
+
+测试只在系统临时目录里建仓库，并屏蔽你的全局 git 配置，不会读写 `~/.config/multi-agent-workflow` 或 `~/.t3`。
 
 ## 开源许可
 
