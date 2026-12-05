@@ -64,34 +64,6 @@ export function parseWorktreeList(porcelain) {
   return entries;
 }
 
-/**
- * 识别当前仓库：仓库名取主检出目录名（在 T3 子 worktree 里运行也能得到同一个名字），
- * 同时返回协调员所在 worktree 与当前提交。
- */
-export function resolveRepoIdentity(cwd = process.cwd()) {
-  const top = runGit(['rev-parse', '--show-toplevel'], cwd);
-  if (top.status !== 0) {
-    throw new Error(`Current directory is not inside a Git repository: ${path.resolve(cwd)}`);
-  }
-  const list = runGit(['worktree', 'list', '--porcelain'], cwd);
-  const worktrees = list.status === 0 ? parseWorktreeList(list.stdout) : [];
-  const common = runGit(['rev-parse', '--path-format=absolute', '--git-common-dir'], cwd);
-  let mainWorktree = worktrees[0]?.path || canonicalPath(top.stdout);
-  if (common.status === 0 && path.basename(common.stdout) === '.git') {
-    mainWorktree = canonicalPath(path.dirname(common.stdout));
-  }
-  const head = runGit(['rev-parse', 'HEAD'], cwd);
-  const branch = runGit(['rev-parse', '--abbrev-ref', 'HEAD'], cwd);
-  return {
-    worktreeRoot: canonicalPath(top.stdout),
-    mainWorktree,
-    repoName: path.basename(mainWorktree).replace(/\.git$/, ''),
-    headSha: head.status === 0 ? head.stdout : null,
-    branch: branch.status === 0 ? branch.stdout : null,
-    worktrees,
-  };
-}
-
 /** 把 `git patch-id --stable` 的输出解析成 patch-id 集合。 */
 function patchIds(patchText, cwd) {
   if (!patchText) return new Set();

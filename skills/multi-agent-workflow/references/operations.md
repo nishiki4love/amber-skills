@@ -1,17 +1,58 @@
 # Multi-Agent Workflow Operations by Scenario
 
-Below, `<skill-dir>` is the directory containing this Skill (for example `.agents/skills/multi-agent-workflow` inside a project or `~/.agents/skills/multi-agent-workflow` at user level). All scripts run from the target project root, and `run-state.mjs` locates the repository only from the current working directory. To run from elsewhere, use `--cwd <project-dir>` with `init.mjs` and `create-role.mjs`, and `--repo <project-dir>` with `cleanup-worktrees.mjs`.
+Below, `<skill-dir>` is the directory containing this Skill (for example `.agents/skills/multi-agent-workflow` inside a project or `~/.agents/skills/multi-agent-workflow` at user level). All scripts and the shell recipes below run from the target project root. To run a script from elsewhere, use `--cwd <project-dir>` with `init.mjs` and `create-role.mjs`, and `--repo <project-dir>` with `cleanup-worktrees.mjs`.
 
 ## Configuration and Maintenance
 
 - When initializing or changing models, prefer T3 selection prompts. Get Providers, models and `options` from `orchestrator_capabilities`, filtering out `canRunChildTask: false`. Show `omittedModels`, and use `search` when the user needs a model outside the short list. Confirm in turn: project or user-global scope, enabled Providers, each role's `targets`, dynamic options and optional `fallbacks`.
-- Validate and write the config with `node <skill-dir>/scripts/init.mjs --scope <project|global> --apply -`. With `--scope project`, the JSON is stored as an overlay on the global config: pass only what differs for this project, never a copy of the global roles. Use `--from-default` to adopt the default three-role config as is; with `--scope project` it writes a standalone file (`"inherit": false`) that stops reading the global config, so use it only when the user asks for that. To validate config outside a T3 session, first cache a capabilities snapshot inside a T3 session with `--export-capabilities`.
+- Validate and write the config with `node <skill-dir>/scripts/init.mjs --scope <project|global> --apply -`. With `--scope project`, the JSON is stored as an overlay on the global config: pass only what differs for this project, never a copy of the global roles. Use `--from-default` to adopt the default three-role config as is; with `--scope project` it writes a standalone file (`"inherit": false`) that stops reading the global config, so use it only when the user asks for that. Validation reads a capabilities snapshot; the scripts never probe T3 themselves. Before validating, save the `orchestrator_capabilities` result you already fetched: pass the tool result's JSON on stdin to `node <skill-dir>/scripts/init.mjs --scope <project|global> --save-capabilities -` (a heredoc works). It is normalized and stored as `capabilities.snapshot.json` in that scope's config directory. Refresh it whenever Providers or models change; `--inspect` reports which snapshot it used.
 - When creating or maintaining custom roles, collect `id`, `name`, `description`, `kind`, `delegateRole`, `isolation`, `permissions`, `targets`, `fallbacks` and `checklist`, and configure independent review as the task requires. Confirm the scope with the user first: `--scope project` (the default) adds the role to the project overlay only, `--scope global` adds it for every project. A project needs no `init.mjs` run before adding roles. Write the role and generate its contract with `node <skill-dir>/scripts/create-role.mjs --scope <project|global> --apply - --scaffold-contract`; when the JSON has no `contractTemplate`, the role automatically points to the generated contract. Use `--update` to update an existing role, `--list` to list read-only, and `--delete <roleId>` to delete within the given scope and authorization. In a project overlay, `--update` on an inherited role stores a project-only override, and `--delete` on an inherited role adds it to `excludeRoles` instead of touching the global file. For older project files that copied the global roles, dry-run `node <skill-dir>/scripts/init.mjs --prune-inherited` and, after the user approves, add `--write` to keep only the project-specific entries.
-- After writing config, check the actual scope, validation result and generated files. Only global-scope writes refresh `roles.md` next to the global `team.json`; project scope writes no role doc, so use `init.mjs --show-roles` for the effective catalog. A `.multi-agent-workflow/roles.md` left by an older version is no longer updated and can be deleted. The Skill's own `references/roles.md` is rendered from the built-in default config; refresh it with `init.mjs --sync-skill-roles` after changing `config/team.default.json`. When the config scripts fetch capabilities from a live T3 probe, they save `capabilities.snapshot.json`.
+- After writing config, check the actual scope, validation result and generated files. Only global-scope writes refresh `roles.md` next to the global `team.json`; project scope writes no role doc, so use `init.mjs --show-roles` for the effective catalog. A `.multi-agent-workflow/roles.md` left by an older version is no longer updated and can be deleted. The Skill's own `references/roles.md` is rendered from the built-in default config; refresh it with `init.mjs --sync-skill-roles` after changing `config/team.default.json`.
+
+## Run Directory and STATE.md
+
+Every light lane and full flow gets a run directory outside the repository. Create it with shell commands and the [state template](../templates/run-state.md); there is no script for this.
+
+1. Pick a run-id matching `^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$`, for example `20261204-auth-refactor` (`<YYYYMMDD>-<short-topic>`). Anything else (slashes, spaces, `..`) is rejected, because it becomes a path segment.
+2. Resolve the paths and collect the summary values in one command. The repository name is the main checkout's folder name, taken from the first `git worktree list` entry, so the coordinator and every child worktree resolve the same directory:
+   ```sh
+   run_id=<run-id>
+   main=$(git worktree list --porcelain | sed -n '1s/^worktree //p')
+   repo=$(basename "$main" .git)
+   runs_dir="${MULTI_AGENT_WORKFLOW_HOME:-$HOME/.config/multi-agent-workflow}/runs/$repo"
+   run_dir="$runs_dir/$run_id"
+   mkdir -p "$run_dir"
+   [ -e "$run_dir/STATE.md" ] && echo "STATE.md already exists: do not overwrite"
+   printf '%s\n' "run_dir=$run_dir" "repo=$repo" "main=$main" \
+     "thread=${T3CODE_THREAD_ID:-unknown (not a T3 session)}" \
+     "branch=$(git rev-parse --abbrev-ref HEAD)" "sha=$(git rev-parse HEAD)" "created=$(date '+%F %T')"
+   ```
+3. If `STATE.md` already exists, never overwrite it: read it and continue from it. Otherwise write `$run_dir/STATE.md` from the template, replacing every `{{PLACEHOLDER}}` with the values above:
+   - `RUN_ID`, `REPO_NAME`, `MAIN_WORKTREE`, `COORDINATOR_THREAD`, `DISPATCH_BRANCH`, `DISPATCH_SHA` and `CREATED_AT` come from the output; `BASE_BRANCH` is the merge target (default `main`).
+   - Full flow: `TIER` is `full`, `SPEC_STATUS` is `` `<run_dir>/SPEC.md` (approval status: pending) ``, and delete the whole block between `<!-- light-only:start -->` and `<!-- light-only:end -->`.
+   - Light lane: `TIER` is `light`, `SPEC_STATUS` is `not used (light lane; see Light Plan below)`, and keep the Light Plan section, removing only the two marker comments.
+   - Delete the instruction comment at the top. Afterwards `grep -n '{{' "$run_dir/STATE.md"` must print nothing.
+4. `SPEC.md` (full flow only) goes in the same directory. Neither file is ever committed to Git.
+
+## Read-Only Guard
+
+`delegate_task` has no read-only mode, so verify that a read-only role (`permissions: "read-only"`) changed nothing. The check is a fingerprint of each checkout it can reach: the coordinator checkout for `isolation: "shared"`, plus the lane worktree it inspects. The fingerprint covers HEAD, the current branch, `git status`, the full diff of tracked files and the content of untracked files. Files ignored by `.gitignore` (build output, caches) do not count, so a reviewer running tests does not trip it.
+
+1. Define the function in the same command that uses it (shell state does not persist between calls):
+   ```sh
+   fp() { { git -C "$1" rev-parse -q --verify HEAD; git -C "$1" symbolic-ref -q HEAD
+            git -C "$1" -c core.quotePath=false status --porcelain=v1 --untracked-files=all
+            git -C "$1" diff --binary --no-ext-diff HEAD
+            git -C "$1" -c core.quotePath=false ls-files -o --exclude-standard | git -C "$1" hash-object --stdin-paths
+          } 2>&1 | git hash-object --stdin; }
+   ```
+2. **Before dispatching**: for each checkout run `fp <checkout>` and record a row in the **Read-Only Guards** table of `STATE.md`: label `<lane>-<role>-r<N>`, checkout path, `git -C <checkout> rev-parse HEAD`, whether `git -C <checkout> status --porcelain` printed anything, and the fingerprint under `Before`.
+3. **When the delivery arrives, before reading its verdict**: run `fp` again on the same checkouts and fill `After`. Equal strings pass. Any difference fails the guard; list what changed with `git -C <checkout> status --porcelain=v1 --untracked-files=all` and `git -C <checkout> log --oneline <HEAD before>..HEAD` (when the checkout was already dirty before, say so, since earlier edits are mixed in).
+4. On failure: reject the delivery and its verdict, log the changes in `STATE.md`, restore or clean nothing without approval, and list it under **Failed / Blocked**. A re-review is a fresh `delegate_task`.
 
 ## Recovery and Reconciliation
 
-1. Find runs for this repository with `node <skill-dir>/scripts/run-state.mjs --list`. Prefer the run-id the user names; otherwise take the most recently updated run with unfinished lanes, and tell the user.
+1. Find runs for this repository with `ls -1t "$runs_dir"/*/STATE.md` (most recently updated first; `$runs_dir` as in [Run Directory and STATE.md](#run-directory-and-statemd)). A lane is unfinished when the last column of its row in the `## Lanes` table is anything other than `Reclaimed` or `Cancelled` (older files may say `已回收` or `已取消`). Prefer the run-id the user names; otherwise take the most recently updated run with unfinished lanes, and tell the user.
 2. Read the corresponding `STATE.md` and `SPEC.md`. For each unfinished lane, call `task_status` once to pick up the result, or inspect the child session with `t3_thread_read`. The completion notification may have been consumed in the old context and will not be delivered again, so this single call during reconciliation is a pickup, not polling; do not repeat it for the same lane. In each lane's `worktreePath`, check `git rev-parse HEAD` and `git status --porcelain`, and use `git merge-base --is-ancestor <head> <target-branch>` to check whether it has merged.
 3. Update the table from the actual state and append a reconciliation log entry. Completed but unpicked lanes go to acceptance; merged lanes go to cleanup.
 

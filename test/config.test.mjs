@@ -1,9 +1,10 @@
 // 团队配置分层：叠加合并、排除、精简、角色增删，以及按 T3 能力校验目标模型。
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, test } from 'node:test';
-import { makeTempDir, removeDir, write } from './helpers.mjs';
+import { SCRIPTS_DIR, makeTempDir, removeDir, write } from './helpers.mjs';
 import {
   loadEffectiveTeamConfig,
   mergeTeamLayers,
@@ -12,6 +13,7 @@ import {
 } from '../skills/multi-agent-workflow/scripts/lib/config.mjs';
 import { loadDefaultTeamConfig, validateTeamConfig } from '../skills/multi-agent-workflow/scripts/lib/schema.mjs';
 import {
+  loadCapabilities,
   normalizeCapabilities,
   validateTargetAgainstCapabilities,
 } from '../skills/multi-agent-workflow/scripts/lib/capabilities.mjs';
@@ -188,6 +190,54 @@ describe('capabilities', () => {
     const omitted = check({ providerInstanceId: 'big', model: 'not-in-short-list' });
     assert.deepEqual(omitted.errors, []);
     assert.match(omitted.warnings[0], /short list/);
+  });
+
+  test('init --save-capabilities stores a normalized snapshot that validation then reads', () => {
+    const root = makeTempDir();
+    try {
+      const env = { ...process.env, MULTI_AGENT_WORKFLOW_HOME: path.join(root, 'global') };
+      const project = path.join(root, 'project');
+      fs.mkdirSync(project);
+      // 模拟 agent 把 MCP 工具结果原样通过 stdin 传进来
+      const input = JSON.stringify({ content: [], structuredContent: CAPABILITIES });
+      const res = spawnSync(process.execPath, [path.join(SCRIPTS_DIR, 'init.mjs'), '--scope', 'global', '--save-capabilities', '-', '--json'], {
+        cwd: project,
+        env,
+        input,
+        encoding: 'utf8',
+      });
+      assert.equal(res.status, 0, res.stderr);
+      const out = JSON.parse(res.stdout);
+      assert.equal(out.snapshotFile, path.join(root, 'global', 'capabilities.snapshot.json'));
+      assert.deepEqual(out.runnableProviders.map((p) => p.providerInstanceId), ['codex', 'big']);
+
+      const loaded = loadCapabilities({ cwd: project, env });
+      assert.equal(loaded.source, 'snapshot');
+      assert.equal(loaded.sourcePath, out.snapshotFile);
+      assert.deepEqual(loaded.capabilities.providers.map((p) => p.providerInstanceId), ['codex', 'big', 'off']);
+    } finally {
+      removeDir(root);
+    }
+  });
+
+  test('loadCapabilities never probes T3 and reports a broken snapshot', () => {
+    const root = makeTempDir();
+    try {
+      const env = { MULTI_AGENT_WORKFLOW_HOME: path.join(root, 'global'), T3_ACP_MCP_NODE: '/nonexistent/node' };
+      assert.equal(loadCapabilities({ cwd: root, env }).source, 'none');
+      write(path.join(root, 'global', 'capabilities.snapshot.json'), '{ not json');
+      const broken = loadCapabilities({ cwd: root, env });
+      assert.equal(broken.source, 'none');
+      assert.match(broken.error, /capabilities\.snapshot\.json/);
+    } finally {
+      removeDir(root);
+    }
+  });
+
+  test('the removed --export-capabilities flag points to the replacement', () => {
+    const res = spawnSync(process.execPath, [path.join(SCRIPTS_DIR, 'init.mjs'), '--export-capabilities'], { encoding: 'utf8' });
+    assert.notEqual(res.status, 0);
+    assert.match(res.stderr, /--save-capabilities/);
   });
 
   test('the built-in default config is valid', () => {

@@ -35,7 +35,7 @@ describe('skill integrity', () => {
   });
 
   test('every script prints --help and exits 0', () => {
-    for (const script of ['init', 'create-role', 'run-state', 'cleanup-worktrees', 'readonly-guard']) {
+    for (const script of ['init', 'create-role', 'cleanup-worktrees']) {
       const res = spawnSync(process.execPath, [path.join(SCRIPTS_DIR, `${script}.mjs`), '--help'], { encoding: 'utf8' });
       assert.equal(res.status, 0, `${script}: ${res.stderr}`);
       assert.match(res.stdout, /Usage/i, script);
@@ -47,7 +47,7 @@ describe('skill integrity', () => {
     try {
       const link = path.join(dir, 'linked-skill');
       fs.symlinkSync(SKILL_DIR, link, 'dir');
-      const res = spawnSync(process.execPath, [path.join(link, 'scripts', 'run-state.mjs'), '--help'], { encoding: 'utf8' });
+      const res = spawnSync(process.execPath, [path.join(link, 'scripts', 'cleanup-worktrees.mjs'), '--help'], { encoding: 'utf8' });
       assert.equal(res.status, 0);
       assert.match(res.stdout, /Usage/);
     } finally {
