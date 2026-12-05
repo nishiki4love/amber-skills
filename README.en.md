@@ -73,13 +73,23 @@ The built-in config defines three roles:
 
 The models in the built-in config are examples. Run initialization first to bind each role to models actually available on your machine. For more roles, ask the AI to create one with multi-agent-workflow; it also generates a dedicated handoff contract template.
 
+### Three Process Tiers
+
+| Tier | Scope | What happens |
+| --- | --- | --- |
+| Direct | One file, no more than 10 lines | The coordinator makes and verifies the change, with no run directory |
+| Light lane | One lane, at most 3 files, no shared contracts, dependencies, build or CI config, migrations or security-sensitive code | The plan goes into the Light Plan section of `STATE.md` instead of a separate `SPEC.md`; a request that names the exact change and says to go ahead counts as approval |
+| Full flow | Everything else | Follows the steps below |
+
+If a light lane outgrows its tier, the coordinator stops, drafts `SPEC.md` and waits for your approval of the full flow.
+
 ### A Full Run
 
 1. **Plan first**: the coordinator drafts `SPEC.md` in a run directory outside the repository, covering the goal, files involved, risks and verification plan, then pauses for your approval.
 2. **Split lanes**: once approved, work is dispatched by non-overlapping `Owned Paths`. Shared types, dependencies and build config are merged into the baseline serially first.
-3. **Independent review**: deliveries from `requiresReview` roles go to the review role, and every review is a fresh task. Substantive fixes go back to the original executor, which returns a new head on the original branch.
+3. **Independent review**: deliveries from `requiresReview` roles go to the review role, and every review is a fresh task. Every checkout the reviewer can reach is snapshotted before dispatch and compared afterwards; any write rejects the review. Substantive fixes go back to the original executor, which returns a new head on the original branch.
 4. **Acceptance and reporting**: actual commands, exit codes and the last 20 lines of test output are checked. Reports are split into Done, Waiting / Needs approval, and Failed / Blocked.
-5. **Merge and cleanup**: merge with your consent, then dry-run, request approval and reclaim the lane worktrees and branches.
+5. **Merge and cleanup**: merge with your consent, then dry-run, request approval and reclaim the lane worktrees and branches. Merge, rebase and squash merges are all recognized, and a T3-managed worktree is reclaimed only after its child session has finished and been settled.
 
 `SPEC.md` and `STATE.md` live in `~/.config/multi-agent-workflow/runs/<repo-name>/<run-id>/` and never enter Git history. `STATE.md` is the single ledger for lane status and circuit-breaker counters.
 
@@ -90,6 +100,7 @@ The models in the built-in config are examples. Run initialization first to bind
 - **Delegation depth**: child roles cannot delegate further by default (`Depth ≤ 1`) and cannot dispatch work back to the coordinator.
 - **No polling**: async tasks wait for T3 system notifications, with no `sleep` or timers.
 - **Port isolation**: parallel lanes that touch Web, HTTP or UI each verify previews on their own port.
+- **Read-only checks**: T3 has no read-only child mode, and a narrower `runtimeMode` only pauses for approval. Read-only roles are held to it by comparing snapshots taken before and after the task; files ignored by `.gitignore` do not count.
 
 ### Script Reference
 
@@ -104,9 +115,10 @@ All scripts run from the target project root. `<skill-dir>` is the directory tha
 | `node <skill-dir>/scripts/init.mjs --prune-inherited` | Dry-run removing project entries identical to the global config; add `--write` to apply |
 | `node <skill-dir>/scripts/create-role.mjs --apply - --scaffold-contract` | Add a role to the project overlay and generate its contract template; add `--scope global` for every project |
 | `node <skill-dir>/scripts/create-role.mjs --list` | List every role in the merged team and where it comes from |
-| `node <skill-dir>/scripts/run-state.mjs --init <run-id> --base main` | Create the run directory and `STATE.md` |
+| `node <skill-dir>/scripts/run-state.mjs --init <run-id> --base main` | Create the run directory and `STATE.md`; add `--light` for a light lane |
 | `node <skill-dir>/scripts/run-state.mjs --list` | List this repository's runs and open lanes |
-| `node <skill-dir>/scripts/cleanup-worktrees.mjs --worktree <path>` | Dry-run cleanup of merged lanes |
+| `node <skill-dir>/scripts/readonly-guard.mjs --record <run-id> --label <label> --path <dir>` | Snapshot checkouts before a read-only dispatch; compare afterwards with `--verify` |
+| `node <skill-dir>/scripts/cleanup-worktrees.mjs --thread-state <file> --worktree <path>` | Dry-run cleanup of merged lanes; T3-managed worktrees need their child session state |
 | `node <skill-dir>/scripts/cleanup-worktrees.mjs --scan` | Read-only scan for leftover `t3/` branches |
 
 Every script supports `--help` and `--json`.
@@ -116,11 +128,22 @@ Every script supports `--help` and `--json`.
 - **Requires T3 Code**: delegation, review and child session management rely on T3 tools; other environments get chat mode only.
 - **Model availability varies**: the built-in model IDs are examples; the models you can actually use are whatever `orchestrator_capabilities` returns.
 - **Acceptance depends on the project**: gate commands, tests and preview startup come from the project's docs and scripts, so less of them means less acceptance evidence.
-- **Skip it for small changes**: single-file changes under 10 lines are done by the coordinator directly; the team flow pays off only when the work is worth splitting.
+- **Skip it for small changes**: single-file changes under 10 lines are done by the coordinator directly, single-lane changes of up to 3 files use the light lane, and the full flow pays off only when the work is worth splitting.
+- **Squash merge blind spot**: a squash commit that needed conflict resolution cannot be proven merged by git; the coordinator confirms the PR and supplies `--merged-pr` as evidence.
 
 ### Reference Files
 
 [SKILL.md](skills/multi-agent-workflow/SKILL.md) · [operations.md](skills/multi-agent-workflow/references/operations.md) · [guardrails.md](skills/multi-agent-workflow/references/guardrails.md) · [contracts.md](skills/multi-agent-workflow/references/contracts.md) · [roles.md](skills/multi-agent-workflow/references/roles.md)
+
+## Tests
+
+Tests live in `test/` at the repository root and are not installed with the skill. They need Node.js 22 or later and no npm dependencies:
+
+```sh
+npm test
+```
+
+Tests build repositories only in the system temp directory with your global git config masked, and never read or write `~/.config/multi-agent-workflow` or `~/.t3`.
 
 ## License
 

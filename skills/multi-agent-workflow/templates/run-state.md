@@ -8,9 +8,10 @@ This file sits with `SPEC.md` in the run directory outside the repository, is ma
 - Coordinator thread: `{{COORDINATOR_THREAD}}`
 - Dispatch origin: branch `{{DISPATCH_BRANCH}}` @ `{{DISPATCH_SHA}}` (T3 child worktrees are checked out from the coordinator thread's current commit)
 - Merge target branch: `{{BASE_BRANCH}}`
-- SPEC: `{{SPEC_PATH}}` (approval status: pending)
+- Process tier: `{{TIER}}`
+- {{SPEC_LINE}}
 - Created: {{CREATED_AT}}
-
+{{LIGHT_PLAN_SECTION}}
 ## Lanes
 
 Update the matching row immediately after every `delegate_task` return, completion notification, repair message or re-review. `Review round` and `Handoffs` are the only basis for circuit-breaker counts (at most 3 review rounds, at most 4 handoffs without human intervention).
