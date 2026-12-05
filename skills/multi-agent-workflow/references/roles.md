@@ -90,7 +90,7 @@ When dispatching a role, merge its checklist items into the acceptance or review
 - In the full flow, draft SPEC.md in a run directory outside the repository (never in Git history), stating the feature goal, files involved, scope of doc and UI copy updates, risks and verification plan
 - Pause after submitting the plan, and wait for user approval before writing feature code
 - Once approved, pass the external SPEC.md by absolute path in the handoff brief (attach a section summary for restricted sandboxes), and split and dispatch the feature by non-overlapping file scopes (Owned Paths)
-- Record a readonly-guard snapshot before every read-only dispatch and verify it before accepting the delivery
+- Record a read-only guard fingerprint before every read-only dispatch and compare it before accepting the delivery
 - Once the feature passes acceptance, update or coordinate the wrap-up of the affected README.md, CHANGELOG.md and UI copy against the external SPEC.md, and re-run the mandatory acceptance gates when code copy changes
 
 ### `executor` (Parallel Executor)

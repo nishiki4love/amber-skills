@@ -87,7 +87,7 @@ npx skills add nishiki4love/amber-skills --skill multi-agent-workflow
 
 1. **方案先行**：协调员在仓库外的运行目录起草 `SPEC.md`，写明目标、涉及文件、风险和验证计划，然后暂停等你批准。
 2. **拆分泳道**：获批后按互不重叠的 `Owned Paths` 派发，公共类型、依赖和构建配置先串行合入基线。
-3. **独立审查**：`requiresReview` 角色的交付交给审查角色，每次审查都是全新任务。派发前给审查官能接触的 checkout 拍快照，收到结论后比对，发现写入就驳回。实质性修复发回原执行者，在原分支交回新 head。
+3. **独立审查**：`requiresReview` 角色的交付交给审查角色，每次审查都是全新任务。派发前给审查官能接触的 checkout 记录 git 指纹，收到结论后比对，发现写入就驳回。实质性修复发回原执行者，在原分支交回新 head。
 4. **验收与汇报**：核对实际命令、退出码和测试输出最后 20 行。汇报分为 Done、Waiting / Needs approval、Failed / Blocked 三块。
 5. **合入与回收**：经你同意后合入，再预演、报批并回收泳道 Worktree 与分支。普通合并、变基合入和压缩合并都能识别；T3 管理的 Worktree 要等所属子会话结束并 settle 才会回收。
 
@@ -100,7 +100,7 @@ npx skills add nishiki4love/amber-skills --skill multi-agent-workflow
 - **委派深度**：子角色默认不得再委派（`Depth ≤ 1`），也不能反向派发任务给协调员。
 - **不轮询**：异步任务等待 T3 系统通知，不使用 `sleep` 或定时器。
 - **端口隔离**：涉及 Web、HTTP 或 UI 的并行泳道各用独立端口做预览验收。
-- **只读校验**：T3 没有只读子任务模式，`runtimeMode` 收窄后只会暂停等人批准。只读角色靠派发前后的快照比对来约束，被 `.gitignore` 忽略的构建产物不计入。
+- **只读校验**：T3 没有只读子任务模式，`runtimeMode` 收窄后只会暂停等人批准。只读角色靠派发前后的 git 指纹比对来约束，被 `.gitignore` 忽略的构建产物不计入。
 
 ### 脚本参考
 
@@ -115,13 +115,11 @@ npx skills add nishiki4love/amber-skills --skill multi-agent-workflow
 | `node <skill-dir>/scripts/init.mjs --prune-inherited` | 预演移除项目文件里与全局相同的内容，加 `--write` 执行 |
 | `node <skill-dir>/scripts/create-role.mjs --apply - --scaffold-contract` | 在项目叠加层新增角色并生成专属契约模板，加 `--scope global` 则对所有项目生效 |
 | `node <skill-dir>/scripts/create-role.mjs --list` | 列出合并后的全部角色及来源 |
-| `node <skill-dir>/scripts/run-state.mjs --init <run-id> --base main` | 创建运行目录与 `STATE.md`，加 `--light` 创建轻量泳道 |
-| `node <skill-dir>/scripts/run-state.mjs --list` | 列出本仓库的运行和未结束泳道 |
-| `node <skill-dir>/scripts/readonly-guard.mjs --record <run-id> --label <label> --path <dir>` | 派发只读角色前给 checkout 拍快照，交付后用 `--verify` 比对 |
+| `node <skill-dir>/scripts/init.mjs --save-capabilities -` | 把 `orchestrator_capabilities` 的结果从 stdin 存为能力快照，配置校验时读取 |
 | `node <skill-dir>/scripts/cleanup-worktrees.mjs --thread-state <file> --worktree <path>` | 预演回收已合入的泳道，T3 管理的 Worktree 需要附上子会话状态 |
 | `node <skill-dir>/scripts/cleanup-worktrees.mjs --scan` | 只读扫描 `t3/` 历史残留 |
 
-每个脚本都支持 `--help` 和 `--json`。
+每个脚本都支持 `--help` 和 `--json`。创建运行目录与 `STATE.md`、只读角色的指纹校验不需要脚本，由 AI 按 [operations.md](skills/multi-agent-workflow/references/operations.md) 里的 shell 步骤完成。
 
 ### 局限
 

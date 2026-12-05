@@ -1,25 +1,10 @@
-import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { discoverCapabilitiesSnapshots } from './paths.mjs';
 
-export function escapeNonAscii(text) {
-  return String(text).replace(/[^\x00-\x7f]/g, (ch) => {
-    const code = ch.charCodeAt(0).toString(16).padStart(4, '0');
-    return `\\u${code}`;
-  });
-}
-
-export function hasT3RuntimeEnv(env = process.env) {
-  return Boolean(
-    (env.T3_ACP_MCP_NODE && env.T3_ACP_MCP_NODE.trim()) ||
-      (env.T3_ACP_MCP_CALL && env.T3_ACP_MCP_CALL.trim()),
-  );
-}
-
 /**
  * Normalize capability payloads from:
- * 1. acp-mcp-call stdout: { content: [], structuredContent: { providers: [...] } }
+ * 1. MCP tool result: { content: [], structuredContent: { providers: [...] } }
  * 2. direct orchestrator_capabilities result / snapshot: { providers: [...] }
  * 3. MCP text content wrapper: { content: [{ type: 'text', text: '{"providers":[...]}' }] }
  */
@@ -90,69 +75,6 @@ export function normalizeCapabilities(raw) {
   };
 }
 
-export function fetchCapabilitiesFromT3({
-  search,
-  environmentId,
-  env = process.env,
-  platform = process.platform,
-  runner = spawnSync,
-} = {}) {
-  const argsPayload = {};
-  if (search && String(search).trim()) {
-    argsPayload.search = String(search).trim();
-  }
-  if (environmentId && String(environmentId).trim()) {
-    argsPayload.environmentId = String(environmentId).trim();
-  }
-  const jsonPayload = JSON.stringify(argsPayload);
-
-  let result;
-  if (platform === 'win32' && env.T3_ACP_MCP_CALL) {
-    result = runner(env.T3_ACP_MCP_CALL, ['orchestrator_capabilities', '-'], {
-      input: escapeNonAscii(jsonPayload),
-      encoding: 'utf8',
-      shell: false,
-      timeout: 15000,
-      env,
-    });
-  } else if (env.T3_ACP_MCP_NODE) {
-    const cmdArgs = [
-      ...(env.T3_ACP_MCP_ENTRYPOINT ? [env.T3_ACP_MCP_ENTRYPOINT] : []),
-      'acp-mcp-call',
-      'orchestrator_capabilities',
-      jsonPayload,
-    ];
-    result = runner(env.T3_ACP_MCP_NODE, cmdArgs, {
-      encoding: 'utf8',
-      shell: false,
-      timeout: 15000,
-      env: { ...env, ELECTRON_RUN_AS_NODE: '1' },
-    });
-  } else {
-    throw new Error(
-      'T3 runtime environment variables (T3_ACP_MCP_NODE / T3_ACP_MCP_CALL) are not present in this shell.',
-    );
-  }
-
-  if (result.error) {
-    throw new Error(`Failed to invoke T3 orchestrator_capabilities: ${result.error.message}`);
-  }
-  if (result.status !== 0) {
-    const stderr = (result.stderr || '').trim();
-    throw new Error(
-      `T3 orchestrator_capabilities exited with status ${result.status}${stderr ? `: ${stderr}` : ''}`,
-    );
-  }
-
-  const stdout = (result.stdout || '').trim();
-  if (!stdout) {
-    throw new Error('T3 orchestrator_capabilities returned empty output.');
-  }
-
-  const parsed = JSON.parse(stdout);
-  return normalizeCapabilities(parsed);
-}
-
 export function loadCapabilitiesFromFile(filePath) {
   const resolved = path.resolve(filePath);
   const text = fs.readFileSync(resolved, 'utf8');
@@ -167,13 +89,12 @@ export function saveCapabilitiesSnapshot(capabilities, filePath) {
   return resolved;
 }
 
-export function loadCapabilities({
-  capabilitiesFile,
-  cwd = process.cwd(),
-  env = process.env,
-  search,
-  runner = spawnSync,
-} = {}) {
+/**
+ * 读取校验用的 T3 能力：优先用 --capabilities 指定的文件，其次是项目、全局快照。
+ * 脚本不再自己探测 T3。快照由 agent 调用 orchestrator_capabilities 后
+ * 通过 init.mjs --save-capabilities 写入，见 references/operations.md。
+ */
+export function loadCapabilities({ capabilitiesFile, cwd = process.cwd(), env = process.env } = {}) {
   if (capabilitiesFile) {
     const capabilities = loadCapabilitiesFromFile(capabilitiesFile);
     return {
@@ -184,33 +105,19 @@ export function loadCapabilities({
     };
   }
 
-  let liveError = null;
-  if (hasT3RuntimeEnv(env)) {
-    try {
-      const capabilities = fetchCapabilitiesFromT3({ search, env, runner });
-      return {
-        source: 't3-live',
-        sourcePath: null,
-        capabilities,
-        error: null,
-      };
-    } catch (error) {
-      liveError = error instanceof Error ? error.message : String(error);
-    }
-  }
-
-  const snapshots = discoverCapabilitiesSnapshots({ cwd, env });
-  for (const snapshotPath of snapshots) {
+  let snapshotError = null;
+  for (const snapshotPath of discoverCapabilitiesSnapshots({ cwd, env })) {
     try {
       const capabilities = loadCapabilitiesFromFile(snapshotPath);
       return {
         source: 'snapshot',
         sourcePath: snapshotPath,
         capabilities,
-        error: liveError,
+        error: null,
       };
-    } catch {
-      // Try next snapshot candidate
+    } catch (error) {
+      // 快照损坏时记下原因，继续尝试下一个
+      snapshotError = `${snapshotPath}: ${error instanceof Error ? error.message : String(error)}`;
     }
   }
 
@@ -218,7 +125,7 @@ export function loadCapabilities({
     source: 'none',
     sourcePath: null,
     capabilities: null,
-    error: liveError,
+    error: snapshotError,
   };
 }
 

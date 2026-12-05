@@ -87,7 +87,7 @@ If a light lane outgrows its tier, the coordinator stops, drafts `SPEC.md` and w
 
 1. **Plan first**: the coordinator drafts `SPEC.md` in a run directory outside the repository, covering the goal, files involved, risks and verification plan, then pauses for your approval.
 2. **Split lanes**: once approved, work is dispatched by non-overlapping `Owned Paths`. Shared types, dependencies and build config are merged into the baseline serially first.
-3. **Independent review**: deliveries from `requiresReview` roles go to the review role, and every review is a fresh task. Every checkout the reviewer can reach is snapshotted before dispatch and compared afterwards; any write rejects the review. Substantive fixes go back to the original executor, which returns a new head on the original branch.
+3. **Independent review**: deliveries from `requiresReview` roles go to the review role, and every review is a fresh task. Every checkout the reviewer can reach gets a git fingerprint before dispatch that is compared afterwards; any write rejects the review. Substantive fixes go back to the original executor, which returns a new head on the original branch.
 4. **Acceptance and reporting**: actual commands, exit codes and the last 20 lines of test output are checked. Reports are split into Done, Waiting / Needs approval, and Failed / Blocked.
 5. **Merge and cleanup**: merge with your consent, then dry-run, request approval and reclaim the lane worktrees and branches. Merge, rebase and squash merges are all recognized, and a T3-managed worktree is reclaimed only after its child session has finished and been settled.
 
@@ -100,7 +100,7 @@ If a light lane outgrows its tier, the coordinator stops, drafts `SPEC.md` and w
 - **Delegation depth**: child roles cannot delegate further by default (`Depth ≤ 1`) and cannot dispatch work back to the coordinator.
 - **No polling**: async tasks wait for T3 system notifications, with no `sleep` or timers.
 - **Port isolation**: parallel lanes that touch Web, HTTP or UI each verify previews on their own port.
-- **Read-only checks**: T3 has no read-only child mode, and a narrower `runtimeMode` only pauses for approval. Read-only roles are held to it by comparing snapshots taken before and after the task; files ignored by `.gitignore` do not count.
+- **Read-only checks**: T3 has no read-only child mode, and a narrower `runtimeMode` only pauses for approval. Read-only roles are held to it by comparing git fingerprints taken before and after the task; files ignored by `.gitignore` do not count.
 
 ### Script Reference
 
@@ -115,13 +115,11 @@ All scripts run from the target project root. `<skill-dir>` is the directory tha
 | `node <skill-dir>/scripts/init.mjs --prune-inherited` | Dry-run removing project entries identical to the global config; add `--write` to apply |
 | `node <skill-dir>/scripts/create-role.mjs --apply - --scaffold-contract` | Add a role to the project overlay and generate its contract template; add `--scope global` for every project |
 | `node <skill-dir>/scripts/create-role.mjs --list` | List every role in the merged team and where it comes from |
-| `node <skill-dir>/scripts/run-state.mjs --init <run-id> --base main` | Create the run directory and `STATE.md`; add `--light` for a light lane |
-| `node <skill-dir>/scripts/run-state.mjs --list` | List this repository's runs and open lanes |
-| `node <skill-dir>/scripts/readonly-guard.mjs --record <run-id> --label <label> --path <dir>` | Snapshot checkouts before a read-only dispatch; compare afterwards with `--verify` |
+| `node <skill-dir>/scripts/init.mjs --save-capabilities -` | Save an `orchestrator_capabilities` result from stdin as the capabilities snapshot that config validation reads |
 | `node <skill-dir>/scripts/cleanup-worktrees.mjs --thread-state <file> --worktree <path>` | Dry-run cleanup of merged lanes; T3-managed worktrees need their child session state |
 | `node <skill-dir>/scripts/cleanup-worktrees.mjs --scan` | Read-only scan for leftover `t3/` branches |
 
-Every script supports `--help` and `--json`.
+Every script supports `--help` and `--json`. Creating the run directory and `STATE.md`, and the read-only fingerprint check, need no script: the AI follows the shell steps in [operations.md](skills/multi-agent-workflow/references/operations.md).
 
 ### Limits
 

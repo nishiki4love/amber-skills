@@ -5,7 +5,6 @@ import { isMainModule } from './lib/entry.mjs';
 import {
   formatTarget,
   loadCapabilities,
-  saveCapabilitiesSnapshot,
 } from './lib/capabilities.mjs';
 import { resolveConfigPaths } from './lib/paths.mjs';
 import {
@@ -388,9 +387,6 @@ export async function runCreateRole(argv = process.argv.slice(2), env = process.
       cwd: args.cwd,
       env,
     });
-    if (capResult.source === 't3-live' && capResult.capabilities) {
-      saveCapabilitiesSnapshot(capResult.capabilities, paths.snapshotFile);
-    }
 
     const rawRole = readJsonInput(args.applyFile);
     if (args.scaffoldContract && rawRole && rawRole.contractTemplate === undefined && rawRole.id) {
@@ -449,9 +445,6 @@ export async function runCreateRole(argv = process.argv.slice(2), env = process.
       cwd: args.cwd,
       env,
     });
-    if (capResult.source === 't3-live' && capResult.capabilities) {
-      saveCapabilitiesSnapshot(capResult.capabilities, paths.snapshotFile);
-    }
 
     const rawRole = readJsonInput(args.applyFile);
     // 生成专属契约且 JSON 未指定模板时，让角色指向生成的契约文件

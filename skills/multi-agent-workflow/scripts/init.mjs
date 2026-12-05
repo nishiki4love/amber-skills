@@ -3,11 +3,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { isMainModule } from './lib/entry.mjs';
 import {
-  fetchCapabilitiesFromT3,
   formatTarget,
   getRunnableProviders,
-  hasT3RuntimeEnv,
   loadCapabilities,
+  normalizeCapabilities,
   saveCapabilitiesSnapshot,
 } from './lib/capabilities.mjs';
 import { resolveConfigPaths } from './lib/paths.mjs';
@@ -32,8 +31,7 @@ export function parseInitArgs(argv) {
     scope: null,
     cwd: process.cwd(),
     capabilitiesFile: null,
-    exportCapabilities: false,
-    exportCapabilitiesPath: null,
+    saveCapabilitiesFile: null,
     inspect: false,
     fromDefault: false,
     applyFile: null,
@@ -56,12 +54,14 @@ export function parseInitArgs(argv) {
       args.cwd = argv[++i] || process.cwd();
     } else if (token === '--capabilities') {
       args.capabilitiesFile = argv[++i] || null;
+    } else if (token === '--save-capabilities') {
+      args.saveCapabilitiesFile = argv[++i] || null;
+      if (!args.saveCapabilitiesFile) throw new Error('--save-capabilities needs a file or "-" for stdin');
     } else if (token === '--export-capabilities') {
-      args.exportCapabilities = true;
-      const next = argv[i + 1];
-      if (next && !next.startsWith('-')) {
-        args.exportCapabilitiesPath = argv[++i];
-      }
+      // 旧参数：脚本不再自己探测 T3，改由 agent 调用 orchestrator_capabilities 后传入
+      throw new Error(
+        '--export-capabilities was removed. Call orchestrator_capabilities, then pipe its JSON result into: init.mjs --save-capabilities -',
+      );
     } else if (token === '--inspect') {
       args.inspect = true;
     } else if (token === '--from-default') {
@@ -91,7 +91,7 @@ export function parseInitArgs(argv) {
 }
 
 function printHelp() {
-  console.log(`multi-agent-workflow init  Read T3 Providers/Models and initialize or update the team role config
+  console.log(`multi-agent-workflow init  Validate and write the team role config against a T3 capabilities snapshot
 
 Usage:
   node <skill-dir>/scripts/init.mjs <action> [options]
@@ -102,8 +102,9 @@ Options:
                                   default when there is no global config). It only stores project-specific
                                   roles, overrides and excludeRoles. Set "inherit": false for a standalone file.
   --cwd <dir>                     Target project directory (default: current working directory)
-  --capabilities <file>           Read T3 capabilities from the given JSON file
-  --export-capabilities [file]    Fetch capabilities from the current T3 environment and save a JSON snapshot
+  --capabilities <file>           Validate against the given capabilities JSON instead of the saved snapshot
+  --save-capabilities <file|->    Save an orchestrator_capabilities result (file or stdin "-") as the
+                                  capabilities snapshot of the chosen scope; validation reads it later
   --inspect                       Inspect the effective team.json and T3 capabilities
   --from-default                  Initialize team.json from the default three-role config
                                   (with --scope project it writes a standalone file, "inherit": false)
@@ -185,17 +186,10 @@ export async function runInit(argv = process.argv.slice(2), env = process.env) {
   const scope = args.scope || 'project';
   const paths = resolveConfigPaths({ cwd: args.cwd, scope, env });
 
-  if (args.exportCapabilities) {
-    if (!hasT3RuntimeEnv(env)) {
-      throw new Error(
-        'Cannot export capabilities: T3_ACP_MCP_NODE / T3_ACP_MCP_CALL not found. Run this command inside a T3 Code thread.',
-      );
-    }
-    const capabilities = fetchCapabilitiesFromT3({ env });
-    const targetPath = args.exportCapabilitiesPath
-      ? path.resolve(args.cwd, args.exportCapabilitiesPath)
-      : paths.snapshotFile;
-    const savedPath = saveCapabilitiesSnapshot(capabilities, targetPath);
+  if (args.saveCapabilitiesFile) {
+    // 由 agent 调用 orchestrator_capabilities 后把结果传进来，脚本只负责规整与落盘
+    const capabilities = normalizeCapabilities(readJsonInput(args.saveCapabilitiesFile));
+    const savedPath = saveCapabilitiesSnapshot(capabilities, paths.snapshotFile);
     const runnable = getRunnableProviders(capabilities);
     const result = {
       ok: true,
@@ -211,7 +205,7 @@ export async function runInit(argv = process.argv.slice(2), env = process.env) {
     if (args.json) {
       console.log(JSON.stringify(result, null, 2));
     } else {
-      console.log(`Exported T3 capabilities snapshot to: ${savedPath}`);
+      console.log(`Saved T3 capabilities snapshot: ${savedPath}`);
       for (const p of result.runnableProviders) {
         console.log(
           `  - ${p.displayName} (${p.providerInstanceId}): ${p.models.join(', ')}${
@@ -376,10 +370,6 @@ export async function runInit(argv = process.argv.slice(2), env = process.env) {
       cwd: args.cwd,
       env,
     });
-    if (capResult.source === 't3-live' && capResult.capabilities) {
-      saveCapabilitiesSnapshot(capResult.capabilities, paths.snapshotFile);
-    }
-
     // 项目作用域默认写入叠加层：只保存传入的内容，校验时与基础层合并
     if (paths.scope === 'project' && !args.fromDefault && !isStandaloneConfig(rawConfig)) {
       return applyProjectOverlay(rawConfig, paths, capResult, args);
@@ -401,7 +391,7 @@ export async function runInit(argv = process.argv.slice(2), env = process.env) {
       scope: paths.scope,
       standalone: paths.scope === 'project',
       teamFile: paths.teamFile,
-      snapshotFile: capResult.source === 't3-live' ? paths.snapshotFile : capResult.sourcePath,
+      snapshotFile: capResult.sourcePath,
       capabilitiesSource: capResult.source,
       syncedFiles,
       warnings: validation.warnings,
@@ -423,7 +413,7 @@ export async function runInit(argv = process.argv.slice(2), env = process.env) {
 
   printHelp();
   throw new Error(
-    'Missing action: specify --inspect, --show-roles, --apply, --from-default, --sync-roles, --sync-skill-roles, --prune-inherited or --export-capabilities.',
+    'Missing action: specify --inspect, --show-roles, --apply, --from-default, --sync-roles, --sync-skill-roles, --prune-inherited or --save-capabilities.',
   );
 }
 
@@ -448,7 +438,7 @@ function applyProjectOverlay(rawConfig, paths, capResult, args) {
     standalone: false,
     teamFile: paths.teamFile,
     baseConfig: { scope: base.scope, path: base.path },
-    snapshotFile: capResult.source === 't3-live' ? paths.snapshotFile : capResult.sourcePath,
+    snapshotFile: capResult.sourcePath,
     capabilitiesSource: capResult.source,
     syncedFiles,
     warnings: validation.warnings,
