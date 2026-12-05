@@ -37,10 +37,11 @@ export function parseInitArgs(argv) {
     inspect: false,
     fromDefault: false,
     applyFile: null,
+    showRoles: false,
     syncRoles: false,
+    syncSkillRoles: false,
     pruneInherited: false,
     write: false,
-    syncSkillRoles: true,
     json: false,
     help: false,
   };
@@ -67,14 +68,18 @@ export function parseInitArgs(argv) {
       args.fromDefault = true;
     } else if (token === '--apply') {
       args.applyFile = argv[++i] || null;
+    } else if (token === '--show-roles') {
+      args.showRoles = true;
     } else if (token === '--sync-roles') {
       args.syncRoles = true;
+    } else if (token === '--sync-skill-roles') {
+      args.syncSkillRoles = true;
     } else if (token === '--prune-inherited') {
       args.pruneInherited = true;
     } else if (token === '--write') {
       args.write = true;
     } else if (token === '--no-sync-skill-roles') {
-      args.syncSkillRoles = false;
+      // 旧参数：项目配置已不再同步 Skill 内置目录，保留解析以兼容旧调用
     } else if (token === '--json') {
       args.json = true;
     } else {
@@ -104,10 +109,14 @@ Options:
                                   (with --scope project it writes a standalone file, "inherit": false)
   --apply <file|->                Validate and write team.json from a JSON file or stdin ("-")
                                   (with --scope project the JSON is stored as an overlay unless "inherit": false)
-  --sync-roles                    Regenerate roles.md from the effective (merged) config
+  --show-roles                    Print the role catalog of the effective (merged) config as Markdown;
+                                  writes no file. Use this for the catalog inside a project
+  --sync-roles                    Regenerate roles.md next to the global team.json
+                                  (project configs do not write roles.md)
+  --sync-skill-roles              Regenerate the skill's references/roles.md from the built-in default
+                                  config (only when maintaining the skill itself)
   --prune-inherited [--write]     Project scope: list overlay entries identical to the base config
                                   (for example roles copied from global); --write removes them
-  --no-sync-skill-roles           Do not sync references/roles.md in the skill directory
   --json                          Print results as JSON
   -h, --help                      Show help
 `);
@@ -122,31 +131,48 @@ function readJsonInput(filePathOrDash) {
 }
 
 /**
- * 用生效配置生成 roles.md。项目叠加层场景下传入 layers 和 roleSources，文档会标明每个角色来自哪一层。
+ * 生成角色目录文件，只针对全局配置写 roles.md。
+ * 项目配置（叠加层或独立文件）不落盘，角色目录由 --show-roles 从生效配置实时输出，避免副本过期。
+ * 返回实际写入的文件列表，项目作用域返回空数组。
  */
-export function syncRolesDocs(config, paths, { syncSkillRoles = true, layers = null, roleSources = null } = {}) {
-  const relativeConfigPath =
-    paths.scope === 'project'
-      ? path.relative(paths.projectRoot, paths.teamFile) || '.multi-agent-workflow/team.json'
-      : paths.teamFile;
-
-  const markdown = renderRolesMarkdown(config, {
-    scope: paths.scope,
-    configPath: relativeConfigPath,
-    layers,
-    roleSources,
-  });
-
+export function syncRolesDocs(config, paths) {
+  if (paths.scope !== 'global') return [];
+  const markdown = renderRolesMarkdown(config, { scope: 'global', configPath: paths.teamFile });
   fs.mkdirSync(path.dirname(paths.rolesMdFile), { recursive: true });
   fs.writeFileSync(paths.rolesMdFile, markdown, 'utf8');
+  return [paths.rolesMdFile];
+}
 
-  const syncedFiles = [paths.rolesMdFile];
-  if (syncSkillRoles && paths.scope === 'project' && paths.isSkillInsideProject) {
-    fs.mkdirSync(path.dirname(paths.skillRolesMdFile), { recursive: true });
-    fs.writeFileSync(paths.skillRolesMdFile, markdown, 'utf8');
-    syncedFiles.push(paths.skillRolesMdFile);
+/** 旧版本在项目目录生成的 roles.md 已不再更新，存在时返回其路径以便提示用户 */
+export function findLegacyProjectRolesDoc(paths) {
+  const legacy = path.join(paths.projectDir, 'roles.md');
+  return fs.existsSync(legacy) ? legacy : null;
+}
+
+/** 写入配置后给人看的角色目录提示：列出同步的文件，项目作用域则指向 --show-roles */
+export function formatRoleDocsNote(paths, syncedFiles) {
+  const lines = [
+    syncedFiles.length > 0
+      ? `Synced role docs: ${syncedFiles.join(', ')}`
+      : 'Role catalog: run init.mjs --show-roles to print the effective catalog (project configs do not write roles.md)',
+  ];
+  const legacy = paths.scope === 'project' ? findLegacyProjectRolesDoc(paths) : null;
+  if (legacy) {
+    lines.push(`Note: ${legacy} was written by an older version and is no longer updated; it can be deleted.`);
   }
-  return syncedFiles;
+  return lines.join('\n');
+}
+
+/** 用内置默认配置重新生成 Skill 自带的 references/roles.md，只在维护 Skill 时使用 */
+export function syncSkillRolesDoc(paths) {
+  const validation = validateTeamConfig(loadDefaultTeamConfig());
+  if (!validation.valid) {
+    throw new Error(`Built-in default config is invalid:\n${validation.errors.map((e) => `  - ${e}`).join('\n')}`);
+  }
+  const markdown = renderRolesMarkdown(validation.normalized, { builtin: true });
+  fs.mkdirSync(path.dirname(paths.skillRolesMdFile), { recursive: true });
+  fs.writeFileSync(paths.skillRolesMdFile, markdown, 'utf8');
+  return paths.skillRolesMdFile;
 }
 
 export async function runInit(argv = process.argv.slice(2), env = process.env) {
@@ -277,20 +303,64 @@ export async function runInit(argv = process.argv.slice(2), env = process.env) {
     return summary;
   }
 
-  if (args.syncRoles) {
+  if (args.showRoles) {
+    // 实时渲染生效配置（含叠加层合并结果），不写任何文件
     const effective = loadEffectiveTeamConfig({ cwd: args.cwd, env });
-    const effectiveScope = effective.scope === 'global' ? 'global' : 'project';
-    const targetPaths = resolveConfigPaths({ cwd: args.cwd, scope: effectiveScope, env });
-    const syncedFiles = syncRolesDocs(effective.config, targetPaths, {
-      syncSkillRoles: args.syncSkillRoles,
+    const markdown = renderRolesMarkdown(effective.config, {
+      live: true,
       layers: effective.layers,
       roleSources: effective.roleSources,
     });
-    const result = { ok: true, configPath: effective.path, layers: effective.layers, syncedFiles };
+    const result = {
+      ok: true,
+      scope: effective.scope,
+      layers: effective.layers,
+      roleSources: effective.roleSources,
+      markdown,
+    };
     if (args.json) {
       console.log(JSON.stringify(result, null, 2));
     } else {
-      console.log(`Synced role docs from ${effective.path}: ${syncedFiles.join(', ')}`);
+      process.stdout.write(markdown);
+    }
+    return result;
+  }
+
+  if (args.syncRoles || args.syncSkillRoles) {
+    // --sync-roles 只刷新全局 roles.md；--sync-skill-roles 刷新 Skill 内置目录
+    const globalPaths = resolveConfigPaths({ cwd: args.cwd, scope: 'global', env });
+    const syncedFiles = [];
+    let globalConfigFound = null;
+    if (args.syncRoles) {
+      globalConfigFound = fs.existsSync(globalPaths.teamFile);
+      if (globalConfigFound) {
+        const validation = validateTeamConfig(loadTeamConfigFile(globalPaths.teamFile));
+        if (!validation.valid) {
+          throw new Error(
+            `Global team config validation failed:\n${validation.errors.map((e) => `  - ${e}`).join('\n')}`,
+          );
+        }
+        syncedFiles.push(...syncRolesDocs(validation.normalized, globalPaths));
+      }
+    }
+    if (args.syncSkillRoles) {
+      syncedFiles.push(syncSkillRolesDoc(globalPaths));
+    }
+    const projectPaths = resolveConfigPaths({ cwd: args.cwd, scope: 'project', env });
+    const legacyProjectDoc = findLegacyProjectRolesDoc(projectPaths);
+    const result = { ok: true, syncedFiles, globalConfigFound, legacyProjectDoc };
+    if (args.json) {
+      console.log(JSON.stringify(result, null, 2));
+    } else {
+      if (globalConfigFound === false) {
+        console.log(`No global config at ${globalPaths.teamFile}; no roles.md to sync. Use --show-roles to print the effective catalog.`);
+      }
+      if (syncedFiles.length > 0) {
+        console.log(`Synced role docs: ${syncedFiles.join(', ')}`);
+      }
+      if (legacyProjectDoc) {
+        console.log(`Note: ${legacyProjectDoc} was written by an older version and is no longer updated; it can be deleted.`);
+      }
     }
     return result;
   }
@@ -325,7 +395,7 @@ export async function runInit(argv = process.argv.slice(2), env = process.env) {
     const toSave =
       paths.scope === 'project' ? { ...validation.normalized, inherit: false } : validation.normalized;
     const saved = saveTeamConfigFile(paths.teamFile, toSave);
-    const syncedFiles = syncRolesDocs(saved, paths, { syncSkillRoles: args.syncSkillRoles });
+    const syncedFiles = syncRolesDocs(saved, paths);
     const result = {
       ok: true,
       scope: paths.scope,
@@ -342,7 +412,7 @@ export async function runInit(argv = process.argv.slice(2), env = process.env) {
       console.log(JSON.stringify(result, null, 2));
     } else {
       console.log(`Wrote team config: ${paths.teamFile} (${saved.roles.length} roles)`);
-      console.log(`Synced role docs: ${syncedFiles.join(', ')}`);
+      console.log(formatRoleDocsNote(paths, syncedFiles));
       if (validation.warnings.length > 0) {
         console.log('Notes:');
         validation.warnings.forEach((w) => console.log(`  - ${w}`));
@@ -353,7 +423,7 @@ export async function runInit(argv = process.argv.slice(2), env = process.env) {
 
   printHelp();
   throw new Error(
-    'Missing action: specify --inspect, --apply, --from-default, --sync-roles, --prune-inherited or --export-capabilities.',
+    'Missing action: specify --inspect, --show-roles, --apply, --from-default, --sync-roles, --sync-skill-roles, --prune-inherited or --export-capabilities.',
   );
 }
 
@@ -370,15 +440,7 @@ function applyProjectOverlay(rawConfig, paths, capResult, args) {
   }
 
   saveTeamConfigFile(paths.teamFile, overlay);
-  const layers = [
-    { scope: base.scope, path: base.path },
-    { scope: 'project', path: paths.teamFile },
-  ];
-  const syncedFiles = syncRolesDocs(validation.normalized, paths, {
-    syncSkillRoles: args.syncSkillRoles,
-    layers,
-    roleSources: merged.roleSources,
-  });
+  const syncedFiles = syncRolesDocs(validation.normalized, paths);
   const projectRoles = overlay.roles.map((r) => `${r.id} (${merged.roleSources[r.id]})`);
   const result = {
     ok: true,
@@ -400,7 +462,7 @@ function applyProjectOverlay(rawConfig, paths, capResult, args) {
     console.log(
       `Wrote project overlay: ${paths.teamFile} (${overlay.roles.length} project roles, ${result.roleCount} effective roles on top of ${base.scope} ${base.path})`,
     );
-    console.log(`Synced role docs: ${syncedFiles.join(', ')}`);
+    console.log(formatRoleDocsNote(paths, syncedFiles));
     if (validation.warnings.length > 0) {
       console.log('Notes:');
       validation.warnings.forEach((w) => console.log(`  - ${w}`));
@@ -420,7 +482,6 @@ function pruneProjectOverlay(args, env) {
   const { overlay, removedRoles, removedFields } = pruneInheritedOverlay(normalizeOverlay(raw), base.config);
   const changed = removedRoles.length > 0 || removedFields.length > 0 || isStandaloneConfig(raw);
 
-  let syncedFiles = [];
   if (args.write && changed) {
     const merged = mergeTeamLayers(base.config, overlay, base.scope);
     const validation = validateTeamConfig(merged.config);
@@ -430,14 +491,6 @@ function pruneProjectOverlay(args, env) {
       );
     }
     saveTeamConfigFile(paths.teamFile, overlay);
-    syncedFiles = syncRolesDocs(validation.normalized, paths, {
-      syncSkillRoles: args.syncSkillRoles,
-      layers: [
-        { scope: base.scope, path: base.path },
-        { scope: 'project', path: paths.teamFile },
-      ],
-      roleSources: merged.roleSources,
-    });
   }
 
   const result = {
@@ -449,7 +502,7 @@ function pruneProjectOverlay(args, env) {
     removedRoles,
     removedFields,
     keptRoles: overlay.roles.map((r) => r.id),
-    syncedFiles,
+    legacyRolesDoc: findLegacyProjectRolesDoc(paths),
   };
   if (args.json) {
     console.log(JSON.stringify(result, null, 2));
@@ -461,6 +514,9 @@ function pruneProjectOverlay(args, env) {
     console.log(`  - Roles identical to base: ${removedRoles.join(', ') || 'none'}`);
     console.log(`  - Fields identical to base: ${removedFields.join(', ') || 'none'}`);
     console.log(`  - Project roles kept: ${result.keptRoles.join(', ') || 'none'}`);
+    if (result.legacyRolesDoc) {
+      console.log(`  - ${result.legacyRolesDoc} was written by an older version and is no longer updated; it can be deleted`);
+    }
     if (!args.write && changed) {
       console.log('Re-run with --write to apply.');
     }

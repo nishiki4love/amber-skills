@@ -98,6 +98,7 @@ All scripts run from the target project root. `<skill-dir>` is the directory tha
 | Command | Result |
 | --- | --- |
 | `node <skill-dir>/scripts/init.mjs --inspect` | Inspect the merged config, each role's source and T3 capabilities |
+| `node <skill-dir>/scripts/init.mjs --show-roles` | Print the effective role catalog and `delegate_task` samples without writing a file |
 | `node <skill-dir>/scripts/init.mjs --scope global --from-default` | Initialize the global config from the built-in three-role config |
 | `node <skill-dir>/scripts/init.mjs --scope project --apply -` | Validate and write the project overlay from stdin |
 | `node <skill-dir>/scripts/init.mjs --prune-inherited` | Dry-run removing project entries identical to the global config; add `--write` to apply |
