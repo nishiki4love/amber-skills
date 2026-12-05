@@ -1,0 +1,12 @@
+{
+  "name": "amber-skills",
+  "private": true,
+  "type": "module",
+  "description": "Skills for AI coding agents. This file only wires up the test runner; the skills have no npm dependencies.",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node --test \"test/**/*.test.mjs\""
+  }
+}
