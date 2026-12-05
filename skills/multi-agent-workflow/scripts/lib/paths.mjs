@@ -41,11 +41,6 @@ export function getGlobalConfigDir(env = process.env) {
   return path.join(os.homedir(), '.config', 'multi-agent-workflow');
 }
 
-export function isSubPath(parentDir, childPath) {
-  const rel = path.relative(path.resolve(parentDir), path.resolve(childPath));
-  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
-}
-
 export function resolveConfigPaths({ cwd = process.cwd(), scope = 'project', env = process.env } = {}) {
   const projectRoot = findProjectRoot(cwd);
   const projectDir = path.join(projectRoot, '.multi-agent-workflow');
@@ -61,6 +56,7 @@ export function resolveConfigPaths({ cwd = process.cwd(), scope = 'project', env
     activeDir,
     teamFile: path.join(activeDir, 'team.json'),
     snapshotFile: path.join(activeDir, 'capabilities.snapshot.json'),
+    // 只有全局作用域会写入 roles.md，项目作用域的角色目录由 --show-roles 实时输出
     rolesMdFile: path.join(activeDir, 'roles.md'),
     contractsDir: path.join(activeDir, 'contracts'),
     projectTeamFile: path.join(projectDir, 'team.json'),
@@ -71,7 +67,6 @@ export function resolveConfigPaths({ cwd = process.cwd(), scope = 'project', env
     skillRolesMdFile: SKILL_ROLES_MD_PATH,
     defaultTeamFile: DEFAULT_TEAM_CONFIG_PATH,
     templatesDir: TEMPLATES_DIR,
-    isSkillInsideProject: isSubPath(projectRoot, SKILL_ROOT),
   };
 }
 

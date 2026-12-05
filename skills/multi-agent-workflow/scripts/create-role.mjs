@@ -24,7 +24,7 @@ import {
   validateRole,
   validateTeamConfig,
 } from './lib/schema.mjs';
-import { syncRolesDocs } from './init.mjs';
+import { formatRoleDocsNote, syncRolesDocs } from './init.mjs';
 
 export function parseCreateRoleArgs(argv) {
   const args = {
@@ -37,7 +37,6 @@ export function parseCreateRoleArgs(argv) {
     applyFile: null,
     update: false,
     scaffoldContract: false,
-    syncSkillRoles: true,
     json: false,
     help: false,
   };
@@ -65,7 +64,7 @@ export function parseCreateRoleArgs(argv) {
     } else if (token === '--scaffold-contract') {
       args.scaffoldContract = true;
     } else if (token === '--no-sync-skill-roles') {
-      args.syncSkillRoles = false;
+      // 旧参数：项目配置已不再同步 Skill 内置目录，保留解析以兼容旧调用
     } else if (token === '--json') {
       args.json = true;
     } else {
@@ -97,7 +96,6 @@ Options:
   --scope <project|global>                  Config scope (default project)
   --cwd <dir>                               Target project directory
   --capabilities <file>                     Read T3 capabilities from the given JSON file
-  --no-sync-skill-roles                     Do not sync references/roles.md in the skill directory
   --json                                    Print results as JSON
   -h, --help                                Show help
 `);
@@ -123,13 +121,6 @@ function loadProjectTarget(paths) {
     return { mode: 'overlay', overlay: normalizeOverlay(raw), base: loadBaseLayer(paths) };
   }
   return { mode: 'overlay', overlay: normalizeOverlay({}), base: loadBaseLayer(paths) };
-}
-
-function overlayLayers(base, paths) {
-  return [
-    { scope: base.scope, path: base.path },
-    { scope: 'project', path: paths.teamFile },
-  ];
 }
 
 /**
@@ -334,11 +325,7 @@ export async function runCreateRole(argv = process.argv.slice(2), env = process.
     const coordinatorId = mergeTeamLayers(base.config, overlay, base.scope).config.defaults?.coordinatorRoleId || 'coordinator';
     const removal = deleteRoleFromOverlay(overlay, base, args.deleteId, { coordinatorId, force: args.force });
     saveTeamConfigFile(paths.teamFile, removal.overlay);
-    const syncedFiles = syncRolesDocs(removal.effective, paths, {
-      syncSkillRoles: args.syncSkillRoles,
-      layers: overlayLayers(base, paths),
-      roleSources: removal.roleSources,
-    });
+    const syncedFiles = syncRolesDocs(removal.effective, paths);
     const result = {
       ok: true,
       action: removal.action,
@@ -354,7 +341,8 @@ export async function runCreateRole(argv = process.argv.slice(2), env = process.
     if (args.json) {
       console.log(JSON.stringify(result, null, 2));
     } else {
-      console.log(`${actionText} "${args.deleteId}". Synced docs: ${syncedFiles.join(', ')}`);
+      console.log(`${actionText} "${args.deleteId}".`);
+      console.log(formatRoleDocsNote(paths, syncedFiles));
     }
     return result;
   }
@@ -376,7 +364,7 @@ export async function runCreateRole(argv = process.argv.slice(2), env = process.
     }
     const [removed] = config.roles.splice(idx, 1);
     const saved = saveTeamConfigFile(paths.teamFile, config);
-    const syncedFiles = syncRolesDocs(saved, paths, { syncSkillRoles: args.syncSkillRoles });
+    const syncedFiles = syncRolesDocs(saved, paths);
     const result = {
       ok: true,
       action: 'deleted',
@@ -387,7 +375,8 @@ export async function runCreateRole(argv = process.argv.slice(2), env = process.
     if (args.json) {
       console.log(JSON.stringify(result, null, 2));
     } else {
-      console.log(`Deleted role "${removed.id}" and synced docs: ${syncedFiles.join(', ')}`);
+      console.log(`Deleted role "${removed.id}".`);
+      console.log(formatRoleDocsNote(paths, syncedFiles));
     }
     return result;
   }
@@ -421,11 +410,7 @@ export async function runCreateRole(argv = process.argv.slice(2), env = process.
         outputDir: paths.contractsDir,
       });
     }
-    const syncedFiles = syncRolesDocs(upsert.effective, paths, {
-      syncSkillRoles: args.syncSkillRoles,
-      layers: overlayLayers(base, paths),
-      roleSources: upsert.roleSources,
-    });
+    const syncedFiles = syncRolesDocs(upsert.effective, paths);
 
     const result = {
       ok: true,
@@ -448,7 +433,7 @@ export async function runCreateRole(argv = process.argv.slice(2), env = process.
       if (scaffolded) {
         console.log(`Generated dedicated contract template: ${scaffolded.targetPath}`);
       }
-      console.log(`Synced role docs: ${syncedFiles.join(', ')}`);
+      console.log(formatRoleDocsNote(paths, syncedFiles));
       if (upsert.warnings.length > 0) {
         console.log('Notes:');
         upsert.warnings.forEach((w) => console.log(`  - ${w}`));
@@ -487,7 +472,7 @@ export async function runCreateRole(argv = process.argv.slice(2), env = process.
         outputDir: paths.contractsDir,
       });
     }
-    const syncedFiles = syncRolesDocs(saved, paths, { syncSkillRoles: args.syncSkillRoles });
+    const syncedFiles = syncRolesDocs(saved, paths);
 
     const result = {
       ok: true,
@@ -509,7 +494,7 @@ export async function runCreateRole(argv = process.argv.slice(2), env = process.
       if (scaffolded) {
         console.log(`Generated dedicated contract template: ${scaffolded.targetPath}`);
       }
-      console.log(`Synced role docs: ${syncedFiles.join(', ')}`);
+      console.log(formatRoleDocsNote(paths, syncedFiles));
       if (upsert.warnings.length > 0) {
         console.log('Notes:');
         upsert.warnings.forEach((w) => console.log(`  - ${w}`));

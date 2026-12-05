@@ -98,6 +98,7 @@ npx skills add nishiki4love/amber-skills --skill multi-agent-workflow
 | 命令 | 作用 |
 | --- | --- |
 | `node <skill-dir>/scripts/init.mjs --inspect` | 检查合并后的生效配置、每个角色的来源与 T3 能力 |
+| `node <skill-dir>/scripts/init.mjs --show-roles` | 实时输出生效配置的角色目录与 `delegate_task` 示例，不写文件 |
 | `node <skill-dir>/scripts/init.mjs --scope global --from-default` | 用内置三角色配置初始化全局配置 |
 | `node <skill-dir>/scripts/init.mjs --scope project --apply -` | 从 stdin 校验并写入项目叠加层 |
 | `node <skill-dir>/scripts/init.mjs --prune-inherited` | 预演移除项目文件里与全局相同的内容，加 `--write` 执行 |
@@ -123,7 +124,7 @@ npx skills add nishiki4love/amber-skills --skill multi-agent-workflow
 - [references/operations.md](skills/multi-agent-workflow/references/operations.md)：配置维护、恢复对账、替补执行者、合入后回收
 - [references/guardrails.md](skills/multi-agent-workflow/references/guardrails.md)：泳道防撞、熔断手册、收件箱格式、审批红线
 - [references/contracts.md](skills/multi-agent-workflow/references/contracts.md)：七字段交接简报与契约模板选择
-- [references/roles.md](skills/multi-agent-workflow/references/roles.md)：由脚本生成的角色目录与 `delegate_task` 示例
+- [references/roles.md](skills/multi-agent-workflow/references/roles.md)：按内置默认配置生成的角色目录与 `delegate_task` 示例，实际配置用 `--show-roles` 查看
 
 ## 开源许可
 
