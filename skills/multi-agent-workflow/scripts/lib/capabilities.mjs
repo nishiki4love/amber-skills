@@ -92,7 +92,7 @@ export function saveCapabilitiesSnapshot(capabilities, filePath) {
 /**
  * 读取校验用的 T3 能力：优先用 --capabilities 指定的文件，其次是项目、全局快照。
  * 脚本不再自己探测 T3。快照由 agent 调用 orchestrator_capabilities 后
- * 通过 init.mjs --save-capabilities 写入，见 references/operations.md。
+ * 通过 init.mjs --save-capabilities 写入。
  */
 export function loadCapabilities({ capabilitiesFile, cwd = process.cwd(), env = process.env } = {}) {
   if (capabilitiesFile) {

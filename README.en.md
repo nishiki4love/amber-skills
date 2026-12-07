@@ -50,7 +50,7 @@ Run this in your project directory and select your AI tool when prompted. Add `-
 npx skills add nishiki4love/amber-skills --skill multi-agent-workflow
 ```
 
-To install manually, copy the whole `skills/multi-agent-workflow/` folder, keeping `SKILL.md`, `config/`, `references/`, `scripts/` and `templates/`. Put it in `.agents/skills/multi-agent-workflow/` for a project, or `~/.agents/skills/multi-agent-workflow/` for your user.
+To install manually, copy the whole `skills/multi-agent-workflow/` folder, keeping `SKILL.md`, `config/` and `scripts/`. Put it in `.agents/skills/multi-agent-workflow/` for a project, or `~/.agents/skills/multi-agent-workflow/` for your user.
 
 **Requirements**: full orchestration needs T3 Code with `delegate_task` and `orchestrator_capabilities`, plus a shell that can run Node.js. Without them, the skill switches to chat mode and gives you an execution plan and code suggestions to run by hand.
 
@@ -78,7 +78,7 @@ The models in the built-in config are examples. Run initialization first to bind
 | Tier | Scope | What happens |
 | --- | --- | --- |
 | Direct | One file, no more than 10 lines | The coordinator makes and verifies the change, with no run directory |
-| Light lane | One lane, at most 3 files, no shared contracts, dependencies, build or CI config, migrations or security-sensitive code | The plan goes into the Light Plan section of `STATE.md` instead of a separate `SPEC.md`; a request that names the exact change and says to go ahead counts as approval |
+| Light lane | One lane, at most 3 files, no shared contracts, dependencies, build or CI config, migrations or security-sensitive code | The plan goes into the Light Plan section of `STATE.md` instead of a separate `SPEC.md`; a request that names the exact change and says to go ahead counts as approval. The coordinator checks the diff and runs the gates itself, and dispatches an independent review only when you ask or a risk remains unsettled |
 | Full flow | Everything else | Follows the steps below |
 
 If a light lane outgrows its tier, the coordinator stops, drafts `SPEC.md` and waits for your approval of the full flow.
@@ -87,11 +87,11 @@ If a light lane outgrows its tier, the coordinator stops, drafts `SPEC.md` and w
 
 1. **Plan first**: the coordinator drafts `SPEC.md` in a run directory outside the repository, covering the goal, files involved, risks and verification plan, then pauses for your approval.
 2. **Split lanes**: once approved, work is dispatched by non-overlapping `Owned Paths`. Shared types, dependencies and build config are merged into the baseline serially first.
-3. **Independent review**: deliveries from `requiresReview` roles go to the review role, and every review is a fresh task. Every checkout the reviewer can reach gets a git fingerprint before dispatch that is compared afterwards; any write rejects the review. Substantive fixes go back to the original executor, which returns a new head on the original branch.
+3. **Independent review**: in the full flow, deliveries from `requiresReview` roles, and any delivery touching core or security-sensitive code, go to the review role, and every review is a fresh task. Every checkout the reviewer can reach gets a git fingerprint before dispatch that is compared afterwards; any write rejects the review. Substantive fixes go back to the original executor, which returns a new head on the original branch.
 4. **Acceptance and reporting**: actual commands, exit codes and the last 20 lines of test output are checked. Reports are split into Done, Waiting / Needs approval, and Failed / Blocked.
 5. **Merge and cleanup**: merge with your consent, then dry-run, request approval and reclaim the lane worktrees and branches. Merge, rebase and squash merges are all recognized, and a T3-managed worktree is reclaimed only after its child session has finished and been settled.
 
-`SPEC.md` and `STATE.md` live in `~/.config/multi-agent-workflow/runs/<repo-name>/<run-id>/` and never enter Git history. `STATE.md` is the single ledger for lane status and circuit-breaker counters.
+`SPEC.md` and `STATE.md` live in `~/.config/multi-agent-workflow/runs/<repo-name>/<run-id>/` and never enter Git history. `STATE.md` is the single ledger for lane status and circuit-breaker counters. It is append-only: each event is one line added by a shell command, and a lane's last line is its current state.
 
 ### Guardrails
 
@@ -116,10 +116,14 @@ All scripts run from the target project root. `<skill-dir>` is the directory tha
 | `node <skill-dir>/scripts/create-role.mjs --apply - --scaffold-contract` | Add a role to the project overlay and generate its contract template; add `--scope global` for every project |
 | `node <skill-dir>/scripts/create-role.mjs --list` | List every role in the merged team and where it comes from |
 | `node <skill-dir>/scripts/init.mjs --save-capabilities -` | Save an `orchestrator_capabilities` result from stdin as the capabilities snapshot that config validation reads |
+| `node <skill-dir>/scripts/run-state.mjs classify-tier --file <path>...` | Classify process tier (`direct`, `light`, `full`) from touched files and sensitive paths |
+| `node <skill-dir>/scripts/run-state.mjs init --run-id <id> --tier <light\|full>` | Initialize the external run directory, `STATE.md` and `SPEC.md` scaffold |
+| `node <skill-dir>/scripts/run-state.mjs append --state <file> ...` | Append a ledger event with strict enum, guard-order and circuit-breaker checks |
+| `node <skill-dir>/scripts/run-state.mjs guard-before\|guard-after ...` | Compute and verify read-only Git fingerprints (exits 3 on any write without reverting) |
 | `node <skill-dir>/scripts/cleanup-worktrees.mjs --thread-state <file> --worktree <path>` | Dry-run cleanup of merged lanes; T3-managed worktrees need their child session state |
 | `node <skill-dir>/scripts/cleanup-worktrees.mjs --scan` | Read-only scan for leftover `t3/` branches |
 
-Every script supports `--help` and `--json`. Creating the run directory and `STATE.md`, and the read-only fingerprint check, need no script: the AI follows the shell steps in [operations.md](skills/multi-agent-workflow/references/operations.md).
+Every script supports `--help` and `--json`. Run directory setup, `STATE.md` logging, tier classification and read-only guard fingerprints are handled by `run-state.mjs`.
 
 ### Limits
 
@@ -131,7 +135,7 @@ Every script supports `--help` and `--json`. Creating the run directory and `STA
 
 ### Reference Files
 
-[SKILL.md](skills/multi-agent-workflow/SKILL.md) · [operations.md](skills/multi-agent-workflow/references/operations.md) · [guardrails.md](skills/multi-agent-workflow/references/guardrails.md) · [contracts.md](skills/multi-agent-workflow/references/contracts.md) · [roles.md](skills/multi-agent-workflow/references/roles.md)
+[SKILL.md](skills/multi-agent-workflow/SKILL.md)
 
 ## Tests
 
@@ -139,6 +143,7 @@ Tests live in `test/` at the repository root and are not installed with the skil
 
 ```sh
 npm test
+npm run lint
 ```
 
 Tests build repositories only in the system temp directory with your global git config masked, and never read or write `~/.config/multi-agent-workflow` or `~/.t3`.

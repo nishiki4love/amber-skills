@@ -136,8 +136,12 @@ export function upsertRoleInOverlay(overlay, base, rawRole, { update = false, ca
     throw new Error(`Role "${rawRole.id}" already exists. ${hint}`);
   }
 
-  // 复用完整配置的校验逻辑，拿到规整后的角色和需要补启用的 Provider
-  const upsert = upsertRoleInConfig(merged.config, rawRole, { update, capabilities });
+  // 复用完整配置的校验逻辑，拿到规整后的角色和需要补启用的 Provider；
+  // 当基础层为内置示例配置（default）时，仅对新增/覆盖的项目角色严格按本机能力快照校验，避免内置示例模型阻塞项目叠加层创建。
+  const upsert =
+    base.scope === 'default' && capabilities
+      ? upsertRoleInConfig(merged.config, rawRole, { update, capabilities: null, roleCapabilities: capabilities })
+      : upsertRoleInConfig(merged.config, rawRole, { update, capabilities });
   const role = upsert.role;
 
   const roles = [...overlay.roles];
@@ -212,7 +216,7 @@ function readJsonInput(filePathOrDash) {
   return JSON.parse(raw);
 }
 
-export function upsertRoleInConfig(config, rawRole, { update = false, capabilities = null } = {}) {
+export function upsertRoleInConfig(config, rawRole, { update = false, capabilities = null, roleCapabilities = undefined } = {}) {
   const normalizedRole = normalizeRole(rawRole);
   const existingIdx = config.roles.findIndex((r) => r.id === normalizedRole.id);
   if (existingIdx >= 0 && !update) {
@@ -229,7 +233,8 @@ export function upsertRoleInConfig(config, rawRole, { update = false, capabiliti
   }
 
   const allRoleIds = new Set(nextRoles.map((r) => r.id));
-  const roleValidation = validateRole(normalizedRole, { capabilities, allRoleIds });
+  const targetRoleCaps = roleCapabilities !== undefined ? roleCapabilities : capabilities;
+  const roleValidation = validateRole(normalizedRole, { capabilities: targetRoleCaps, allRoleIds });
   if (!roleValidation.valid) {
     throw new Error(
       `Role config validation failed:\n${roleValidation.errors.map((e) => `  - ${e}`).join('\n')}`,
@@ -268,7 +273,7 @@ export function upsertRoleInConfig(config, rawRole, { update = false, capabiliti
     config: teamValidation.normalized,
     role: normalizedRole,
     action: existingIdx >= 0 ? 'updated' : 'created',
-    warnings: teamValidation.warnings,
+    warnings: [...new Set([...roleValidation.warnings, ...teamValidation.warnings])],
   };
 }
 

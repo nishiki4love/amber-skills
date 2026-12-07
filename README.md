@@ -50,7 +50,7 @@ AI 会调用 `orchestrator_capabilities` 列出可用的 Provider 和模型，�
 npx skills add nishiki4love/amber-skills --skill multi-agent-workflow
 ```
 
-也可以手动安装：复制整个 `skills/multi-agent-workflow/` 目录，保留 `SKILL.md`、`config/`、`references/`、`scripts/` 和 `templates/`。项目内放到 `.agents/skills/multi-agent-workflow/`，用户级放到 `~/.agents/skills/multi-agent-workflow/`。
+也可以手动安装：复制整个 `skills/multi-agent-workflow/` 目录，保留 `SKILL.md`、`config/` 和 `scripts/`。项目内放到 `.agents/skills/multi-agent-workflow/`，用户级放到 `~/.agents/skills/multi-agent-workflow/`。
 
 **运行环境**：完整编排需要 T3 Code 提供 `delegate_task` 与 `orchestrator_capabilities`，以及可执行 Node.js 的 shell。缺少这些能力时，Skill 会进入聊天模式，给出执行计划和代码建议供你手动执行。
 
@@ -78,7 +78,7 @@ npx skills add nishiki4love/amber-skills --skill multi-agent-workflow
 | 档位 | 适用范围 | 做法 |
 | --- | --- | --- |
 | 直接完成 | 单个文件、10 行以内 | 协调员自己改完并验证，不建运行目录 |
-| 轻量泳道 | 一条泳道、最多 3 个文件、不触碰公共契约、依赖、构建或 CI 配置、迁移和安全敏感代码 | 方案写进 `STATE.md` 的 Light Plan，不单独起草 `SPEC.md`；你在需求里已经说清改什么并让它直接做，就算批准 |
+| 轻量泳道 | 一条泳道、最多 3 个文件、不触碰公共契约、依赖、构建或 CI 配置、迁移和安全敏感代码 | 方案写进 `STATE.md` 的 Light Plan，不单独起草 `SPEC.md`；你在需求里已经说清改什么并让它直接做，就算批准。默认由协调员自己看 diff、跑门禁，你要求或有拿不准的风险时才派独立审查 |
 | 完整流程 | 其余情况 | 按下面的步骤走 |
 
 轻量泳道一旦超出范围，协调员会停下来补写 `SPEC.md`，等你批准后转入完整流程。
@@ -87,11 +87,11 @@ npx skills add nishiki4love/amber-skills --skill multi-agent-workflow
 
 1. **方案先行**：协调员在仓库外的运行目录起草 `SPEC.md`，写明目标、涉及文件、风险和验证计划，然后暂停等你批准。
 2. **拆分泳道**：获批后按互不重叠的 `Owned Paths` 派发，公共类型、依赖和构建配置先串行合入基线。
-3. **独立审查**：`requiresReview` 角色的交付交给审查角色，每次审查都是全新任务。派发前给审查官能接触的 checkout 记录 git 指纹，收到结论后比对，发现写入就驳回。实质性修复发回原执行者，在原分支交回新 head。
+3. **独立审查**：完整流程里 `requiresReview` 角色的交付，以及碰到核心或安全敏感代码的交付，交给审查角色，每次审查都是全新任务。派发前给审查官能接触的 checkout 记录 git 指纹，收到结论后比对，发现写入就驳回。实质性修复发回原执行者，在原分支交回新 head。
 4. **验收与汇报**：核对实际命令、退出码和测试输出最后 20 行。汇报分为 Done、Waiting / Needs approval、Failed / Blocked 三块。
 5. **合入与回收**：经你同意后合入，再预演、报批并回收泳道 Worktree 与分支。普通合并、变基合入和压缩合并都能识别；T3 管理的 Worktree 要等所属子会话结束并 settle 才会回收。
 
-`SPEC.md` 与 `STATE.md` 都放在 `~/.config/multi-agent-workflow/runs/<repo-name>/<run-id>/`，不会进入 Git 历史。`STATE.md` 是泳道状态和熔断计数的唯一台账。
+`SPEC.md` 与 `STATE.md` 都放在 `~/.config/multi-agent-workflow/runs/<repo-name>/<run-id>/`，不会进入 Git 历史。`STATE.md` 是泳道状态和熔断计数的唯一台账，只追加不改写：每个事件用一条 shell 命令追加一行，泳道的最后一行就是它的当前状态。
 
 ### 安全护栏
 
@@ -116,10 +116,14 @@ npx skills add nishiki4love/amber-skills --skill multi-agent-workflow
 | `node <skill-dir>/scripts/create-role.mjs --apply - --scaffold-contract` | 在项目叠加层新增角色并生成专属契约模板，加 `--scope global` 则对所有项目生效 |
 | `node <skill-dir>/scripts/create-role.mjs --list` | 列出合并后的全部角色及来源 |
 | `node <skill-dir>/scripts/init.mjs --save-capabilities -` | 把 `orchestrator_capabilities` 的结果从 stdin 存为能力快照，配置校验时读取 |
+| `node <skill-dir>/scripts/run-state.mjs classify-tier --file <path>...` | 按文件范围、改动行数与敏感路径判定流程档位（`direct` / `light` / `full`） |
+| `node <skill-dir>/scripts/run-state.mjs init --run-id <id> --tier <light\|full>` | 初始化外部运行目录、`STATE.md` 与 `SPEC.md` 骨架 |
+| `node <skill-dir>/scripts/run-state.mjs append --state <file> ...` | 追加台账事件并硬校验状态枚举、只读守卫时序与熔断上限 |
+| `node <skill-dir>/scripts/run-state.mjs guard-before\|guard-after ...` | 计算并比对只读角色前后的 Git 指纹，越权写入直接返回退出码 3 |
 | `node <skill-dir>/scripts/cleanup-worktrees.mjs --thread-state <file> --worktree <path>` | 预演回收已合入的泳道，T3 管理的 Worktree 需要附上子会话状态 |
 | `node <skill-dir>/scripts/cleanup-worktrees.mjs --scan` | 只读扫描 `t3/` 历史残留 |
 
-每个脚本都支持 `--help` 和 `--json`。创建运行目录与 `STATE.md`、只读角色的指纹校验不需要脚本，由 AI 按 [operations.md](skills/multi-agent-workflow/references/operations.md) 里的 shell 步骤完成。
+每个脚本都支持 `--help` 和 `--json`。运行目录、台账追加、档位判定与只读守卫指纹校验由 `run-state.mjs` 执行。
 
 ### 局限
 
@@ -132,10 +136,6 @@ npx skills add nishiki4love/amber-skills --skill multi-agent-workflow
 ### 文件入口
 
 - [SKILL.md](skills/multi-agent-workflow/SKILL.md)：核心规则，优先级最高
-- [references/operations.md](skills/multi-agent-workflow/references/operations.md)：配置维护、恢复对账、替补执行者、合入后回收
-- [references/guardrails.md](skills/multi-agent-workflow/references/guardrails.md)：泳道防撞、熔断手册、收件箱格式、审批红线
-- [references/contracts.md](skills/multi-agent-workflow/references/contracts.md)：七字段交接简报与契约模板选择
-- [references/roles.md](skills/multi-agent-workflow/references/roles.md)：按内置默认配置生成的角色目录与 `delegate_task` 示例，实际配置用 `--show-roles` 查看
 
 ## 测试
 
@@ -143,6 +143,7 @@ npx skills add nishiki4love/amber-skills --skill multi-agent-workflow
 
 ```sh
 npm test
+npm run lint
 ```
 
 测试只在系统临时目录里建仓库，并屏蔽你的全局 git 配置，不会读写 `~/.config/multi-agent-workflow` 或 `~/.t3`。
