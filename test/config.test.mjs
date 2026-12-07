@@ -4,14 +4,20 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, test } from 'node:test';
-import { SCRIPTS_DIR, makeTempDir, removeDir, write } from './helpers.mjs';
+import { SCRIPTS_DIR, makeTempDir, quiet, removeDir, write } from './helpers.mjs';
 import {
   loadEffectiveTeamConfig,
   mergeTeamLayers,
   normalizeOverlay,
   pruneInheritedOverlay,
 } from '../skills/multi-agent-workflow/scripts/lib/config.mjs';
-import { loadDefaultTeamConfig, validateTeamConfig } from '../skills/multi-agent-workflow/scripts/lib/schema.mjs';
+import {
+  buildStructuredContract,
+  loadDefaultTeamConfig,
+  renderRoleContractContent,
+  validateTeamConfig,
+} from '../skills/multi-agent-workflow/scripts/lib/schema.mjs';
+import { runInit } from '../skills/multi-agent-workflow/scripts/init.mjs';
 import {
   loadCapabilities,
   normalizeCapabilities,
@@ -120,6 +126,40 @@ describe('role overlay maintenance', () => {
     assert.equal(res.action, 'excluded');
     assert.deepEqual(res.overlay.excludeRoles, ['executor']);
     assert.ok(base.config.roles.some((r) => r.id === 'executor'));
+  });
+
+  test('adding a project role on top of built-in defaults validates the project role against local capabilities without failing on built-in example models', () => {
+    const defaultBase = { scope: 'default', config: { ...loadDefaultTeamConfig() } };
+    const caps = normalizeCapabilities(CAPABILITIES);
+    // Built-in default config uses gemini-4-carbon / claude-opus-5-5 which are not in CAPABILITIES,
+    // yet adding a valid project role referencing codex/gpt-x must succeed cleanly.
+    const res = upsertRoleInOverlay(
+      normalizeOverlay({}),
+      defaultBase,
+      role('sec-auditor', {
+        kind: 'reviewer',
+        permissions: 'read-only',
+        isolation: 'shared',
+        delegateRole: 'review',
+        targets: [{ providerInstanceId: 'codex', model: 'gpt-x', options: { reasoningEffort: 'high' } }],
+      }),
+      { capabilities: caps },
+    );
+    assert.equal(res.action, 'created');
+    assert.deepEqual(res.overlay.roles.map((r) => r.id), ['sec-auditor']);
+    // Invalid model on the new project role itself must still be rejected!
+    assert.throws(
+      () =>
+        upsertRoleInOverlay(
+          normalizeOverlay({}),
+          defaultBase,
+          role('bad-role', {
+            targets: [{ providerInstanceId: 'codex', model: 'nonexistent-model', options: {} }],
+          }),
+          { capabilities: caps },
+        ),
+      /not listed/,
+    );
   });
 
   test('coordinator cannot be deleted without force', () => {
@@ -243,5 +283,46 @@ describe('capabilities', () => {
   test('the built-in default config is valid', () => {
     const res = validateTeamConfig(loadDefaultTeamConfig());
     assert.deepEqual(res.errors, []);
+  });
+
+  test('validates defaults numeric bounds in schema', () => {
+    const bad = {
+      ...loadDefaultTeamConfig(),
+      defaults: { coordinatorRoleId: 'coordinator', maxDelegationDepth: 5, taskTimeoutMinutes: 0, maxReviewRounds: 9, maxHandoffs: 0 },
+    };
+    const res = validateTeamConfig(bad);
+    assert.equal(res.valid, false);
+    assert.ok(res.errors.some((e) => e.includes('maxDelegationDepth')));
+    assert.ok(res.errors.some((e) => e.includes('taskTimeoutMinutes')));
+    assert.ok(res.errors.some((e) => e.includes('maxReviewRounds')));
+    assert.ok(res.errors.some((e) => e.includes('maxHandoffs')));
+  });
+
+  test('renderRoleContractContent synthesizes a valid seven-field contract even without template files', () => {
+    const missingDir = path.join(makeTempDir(), 'no-templates');
+    const content = renderRoleContractContent(role('auditor', { kind: 'reviewer', permissions: 'read-only' }), missingDir);
+    assert.equal(content, buildStructuredContract(role('auditor', { kind: 'reviewer', permissions: 'read-only' })));
+    for (const field of ['Recipient:', 'Role:', 'Goal:', 'Context:', 'Done criteria:', 'Prohibitions:', 'Deliverables:']) {
+      assert.ok(content.includes(field), `missing ${field}`);
+    }
+  });
+
+  test('init --apply warns when a project overlay duplicates unchanged inherited roles', async () => {
+    const root = makeTempDir();
+    try {
+      const project = path.join(root, 'project');
+      fs.mkdirSync(path.join(project, '.git'), { recursive: true });
+      const env = { ...process.env, MULTI_AGENT_WORKFLOW_HOME: path.join(root, 'global') };
+      const base = loadDefaultTeamConfig();
+      const overlayFile = path.join(root, 'overlay.json');
+      write(overlayFile, JSON.stringify({ roles: [base.roles.find((r) => r.id === 'executor')] }));
+      const { result: res } = await quiet(() =>
+        runInit(['--scope', 'project', '--cwd', project, '--apply', overlayFile, '--json'], env),
+      );
+      assert.equal(res.ok, true);
+      assert.ok(res.warnings.some((w) => w.includes('duplicates inherited role')));
+    } finally {
+      removeDir(root);
+    }
   });
 });

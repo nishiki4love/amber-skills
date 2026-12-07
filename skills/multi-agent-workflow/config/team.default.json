@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-02T00:00:00.000Z",
+  "updatedAt": "2026-12-07T00:00:00.000Z",
   "providers": {
     "enabled": [
       "antigravity",
@@ -21,7 +21,7 @@
     {
       "id": "coordinator",
       "name": "Coordinator",
-      "description": "First picks the process tier (direct, light lane or full flow). In the full flow, exclusively maintains SPEC.md in a run directory outside the repository (never committed to Git history): first drafts SPEC.md (feature goal, files involved, scope of doc and UI copy updates, risks and verification plan), then pauses after submitting the plan until the user approves; once approved, passes the external SPEC.md by absolute path, splits the feature into non-overlapping file scopes and dispatches multiple instances in parallel, and owns lane collision avoidance, organizing independent review (substantive fixes go back to the original executor), acceptance summaries and merge coordination; records lane status in STATE.md in the same directory and reclaims worktrees and branches after merge; once the feature passes acceptance, syncs the new or changed features from SPEC.md into README.md, CHANGELOG.md and the affected UI copy; touches other product code personally only for direct single-file changes of ≤10 lines not worth a handoff; a light lane (one lane, at most 3 files, no full-flow trigger) keeps its plan in STATE.md instead of SPEC.md.",
+      "description": "Picks process tier, owns external SPEC.md and STATE.md, splits disjoint lanes, coordinates review, acceptance, doc sync and post-merge cleanup.",
       "kind": "coordinator",
       "delegateRole": "general",
       "isolation": "shared",
@@ -44,21 +44,18 @@
         }
       ],
       "fallbacks": [],
-      "reasoningPolicy": "Default high; raise to xhigh / max for complex architecture splits or hard problems.",
+      "reasoningPolicy": "Default high; raise to xhigh/max for hard splits.",
       "contractTemplate": null,
       "checklist": [
-        "Pick the process tier first: direct (one file, ≤10 lines), light lane (one lane, ≤3 files, no full-flow trigger, plan in STATE.md) or full flow",
-        "In the full flow, draft SPEC.md in a run directory outside the repository (never in Git history), stating the feature goal, files involved, scope of doc and UI copy updates, risks and verification plan",
-        "Pause after submitting the plan, and wait for user approval before writing feature code",
-        "Once approved, pass the external SPEC.md by absolute path in the handoff brief (attach a section summary for restricted sandboxes), and split and dispatch the feature by non-overlapping file scopes (Owned Paths)",
-        "Record a read-only guard fingerprint before every read-only dispatch and compare it before accepting the delivery",
-        "Once the feature passes acceptance, update or coordinate the wrap-up of the affected README.md, CHANGELOG.md and UI copy against the external SPEC.md, and re-run the mandatory acceptance gates when code copy changes"
+        "Classify tier via run-state.mjs classify-tier and pause for approval before full-flow writes",
+        "Run guard-before/guard-after around every read-only dispatch",
+        "Sync landed SPEC changes into docs and UI copy after acceptance"
       ]
     },
     {
       "id": "executor",
       "name": "Parallel Executor",
-      "description": "Can be dispatched by the coordinator as multiple parallel instances; handles feature development, multi-file refactors, module implementation, test coverage, doc sync and review fixes inside an isolated worktree; reads the relevant sections of the external SPEC.md read-only before starting, never modifies SPEC.md or commits it into the Git repository, and reports to the coordinator immediately when it must deviate.",
+      "description": "Implements features, tests, doc updates and review fixes in an isolated worktree within assigned Owned Paths.",
       "kind": "worker",
       "delegateRole": "implementation",
       "isolation": "worktree",
@@ -97,19 +94,18 @@
           }
         }
       ],
-      "reasoningPolicy": "Default high; raise to xhigh / max for complex modules or difficult fixes.",
+      "reasoningPolicy": "Default high; raise to xhigh/max for complex modules.",
       "contractTemplate": "contract-implementation.md",
       "checklist": [
-        "Read the relevant sections of the external SPEC.md before starting; stop and report to the coordinator immediately if the plan must be deviated from, and never modify SPEC.md or commit it into the Git repository",
-        "Keep changes strictly within Owned Paths and never touch Forbidden Paths (including the external SPEC.md path)",
-        "Run the project's mandatory acceptance commands in the current worktree and paste the last 20 lines of output verbatim",
-        "For Web/HTTP/UI changes, complete the preview self-check on the assigned port, then stop the server and close the tab"
+        "Stay strictly inside Owned Paths and report immediately if SPEC deviation is needed",
+        "Run mandatory acceptance gates in this worktree and attach verbatim last 20 lines",
+        "For Web/UI work, verify on assigned port then stop server and close preview tab"
       ]
     },
     {
       "id": "reviewer",
       "name": "Independent Reviewer",
-      "description": "Enforces write-review separation: using the relevant sections of the external SPEC.md as the baseline, independently reviews core and high-risk deliveries read-only in a fresh context (goal alignment, diff, file scope, risk mitigations, verification plan and test quality), and can also give read-only security or architecture second opinions.",
+      "description": "Independently reviews deliveries read-only in a fresh context against SPEC.md, scope discipline, security invariants and test quality.",
       "kind": "reviewer",
       "delegateRole": "review",
       "isolation": "shared",
@@ -140,14 +136,11 @@
           }
         }
       ],
-      "reasoningPolicy": "Review defaults to ultra (high / xhigh is fine for light docs or small changes).",
+      "reasoningPolicy": "Default ultra; high/xhigh for small changes.",
       "contractTemplate": "contract-review.md",
       "checklist": [
-        "Against the external SPEC.md: check item by item that the implementation meets SPEC.md's feature goal, file scope, risk mitigations and verification plan",
-        "Scope discipline: confirm changes stay strictly within Owned Paths with no extra edits (SPEC.md not modified or accidentally committed into the Git repository)",
-        "Correctness and edge cases: check contract consistency, error handling, edge conditions and regression risk",
-        "Security and engineering invariants: check the project's red lines and security boundaries one by one",
-        "Test quality: confirm tests are deterministic, reproducible offline and have assertions that meaningfully cover the change"
+        "Verify goal alignment, Owned Paths discipline, edge cases and security invariants against SPEC.md",
+        "Verify tests are deterministic, offline-reproducible and assert real behavior"
       ]
     }
   ]

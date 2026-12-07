@@ -5,7 +5,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, test } from 'node:test';
 import { REPO_ROOT, SCRIPTS_DIR, SKILL_DIR, makeTempDir, removeDir } from './helpers.mjs';
-import { loadDefaultTeamConfig, renderRolesMarkdown, validateTeamConfig } from '../skills/multi-agent-workflow/scripts/lib/schema.mjs';
 
 /** 按 GitHub 规则把标题转成锚点：小写，去掉标点，空格换成连字符。 */
 function headingSlugs(file) {
@@ -18,20 +17,23 @@ function headingSlugs(file) {
 }
 
 describe('skill integrity', () => {
-  test('references/roles.md matches the built-in default config (run init.mjs --sync-skill-roles)', () => {
-    const { normalized } = validateTeamConfig(loadDefaultTeamConfig());
-    const expected = renderRolesMarkdown(normalized, { builtin: true });
-    const actual = fs.readFileSync(path.join(SKILL_DIR, 'references', 'roles.md'), 'utf8');
-    assert.equal(actual, expected);
+  test('the removed --sync-skill-roles flag points to --show-roles', () => {
+    const res = spawnSync(process.execPath, [path.join(SCRIPTS_DIR, 'init.mjs'), '--sync-skill-roles'], { encoding: 'utf8' });
+    assert.notEqual(res.status, 0);
+    assert.match(res.stderr, /--show-roles/);
   });
 
   test('relative links in Skill docs and READMEs point to existing files', () => {
+    const refsDir = path.join(SKILL_DIR, 'references');
+    const refDocs = fs.existsSync(refsDir)
+      ? fs.readdirSync(refsDir).filter((f) => f.endsWith('.md')).map((f) => path.join(refsDir, f))
+      : [];
     const docs = [
       path.join(REPO_ROOT, 'README.md'),
       path.join(REPO_ROOT, 'README.en.md'),
       path.join(SKILL_DIR, 'SKILL.md'),
-      ...fs.readdirSync(path.join(SKILL_DIR, 'references')).map((f) => path.join(SKILL_DIR, 'references', f)),
-    ];
+      ...refDocs,
+    ].filter((doc) => fs.existsSync(doc));
     const broken = [];
     for (const doc of docs) {
       const text = fs.readFileSync(doc, 'utf8');
@@ -48,7 +50,7 @@ describe('skill integrity', () => {
   });
 
   test('every script prints --help and exits 0', () => {
-    for (const script of ['init', 'create-role', 'cleanup-worktrees']) {
+    for (const script of ['init', 'create-role', 'cleanup-worktrees', 'run-state']) {
       const res = spawnSync(process.execPath, [path.join(SCRIPTS_DIR, `${script}.mjs`), '--help'], { encoding: 'utf8' });
       assert.equal(res.status, 0, `${script}: ${res.stderr}`);
       assert.match(res.stdout, /Usage/i, script);

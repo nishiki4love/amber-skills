@@ -50,7 +50,7 @@ AI 会调用 `orchestrator_capabilities` 列出可用的 Provider 和模型，�
 npx skills add nishiki4love/amber-skills --skill multi-agent-workflow
 ```
 
-也可以手动安装：复制整个 `skills/multi-agent-workflow/` 目录，保留 `SKILL.md`、`config/`、`references/`、`scripts/` 和 `templates/`。项目内放到 `.agents/skills/multi-agent-workflow/`，用户级放到 `~/.agents/skills/multi-agent-workflow/`。
+也可以手动安装：复制整个 `skills/multi-agent-workflow/` 目录，保留 `SKILL.md`、`config/` 和 `scripts/`。项目内放到 `.agents/skills/multi-agent-workflow/`，用户级放到 `~/.agents/skills/multi-agent-workflow/`。
 
 **运行环境**：完整编排需要 T3 Code 提供 `delegate_task` 与 `orchestrator_capabilities`，以及可执行 Node.js 的 shell。缺少这些能力时，Skill 会进入聊天模式，给出执行计划和代码建议供你手动执行。
 
@@ -116,10 +116,14 @@ npx skills add nishiki4love/amber-skills --skill multi-agent-workflow
 | `node <skill-dir>/scripts/create-role.mjs --apply - --scaffold-contract` | 在项目叠加层新增角色并生成专属契约模板，加 `--scope global` 则对所有项目生效 |
 | `node <skill-dir>/scripts/create-role.mjs --list` | 列出合并后的全部角色及来源 |
 | `node <skill-dir>/scripts/init.mjs --save-capabilities -` | 把 `orchestrator_capabilities` 的结果从 stdin 存为能力快照，配置校验时读取 |
+| `node <skill-dir>/scripts/run-state.mjs classify-tier --file <path>...` | 按文件范围、改动行数与敏感路径判定流程档位（`direct` / `light` / `full`） |
+| `node <skill-dir>/scripts/run-state.mjs init --run-id <id> --tier <light\|full>` | 初始化外部运行目录、`STATE.md` 与 `SPEC.md` 骨架 |
+| `node <skill-dir>/scripts/run-state.mjs append --state <file> ...` | 追加台账事件并硬校验状态枚举、只读守卫时序与熔断上限 |
+| `node <skill-dir>/scripts/run-state.mjs guard-before\|guard-after ...` | 计算并比对只读角色前后的 Git 指纹，越权写入直接返回退出码 3 |
 | `node <skill-dir>/scripts/cleanup-worktrees.mjs --thread-state <file> --worktree <path>` | 预演回收已合入的泳道，T3 管理的 Worktree 需要附上子会话状态 |
 | `node <skill-dir>/scripts/cleanup-worktrees.mjs --scan` | 只读扫描 `t3/` 历史残留 |
 
-每个脚本都支持 `--help` 和 `--json`。创建运行目录与 `STATE.md`、只读角色的指纹校验不需要脚本，由 AI 按 [operations.md](skills/multi-agent-workflow/references/operations.md) 里的 shell 步骤完成。
+每个脚本都支持 `--help` 和 `--json`。运行目录、台账追加、档位判定与只读守卫指纹校验由 `run-state.mjs` 执行。
 
 ### 局限
 
@@ -132,10 +136,6 @@ npx skills add nishiki4love/amber-skills --skill multi-agent-workflow
 ### 文件入口
 
 - [SKILL.md](skills/multi-agent-workflow/SKILL.md)：核心规则，优先级最高
-- [references/operations.md](skills/multi-agent-workflow/references/operations.md)：配置维护、恢复对账、替补执行者、合入后回收
-- [references/guardrails.md](skills/multi-agent-workflow/references/guardrails.md)：隔离与验收、熔断手册、收件箱格式
-- [references/contracts.md](skills/multi-agent-workflow/references/contracts.md)：七字段交接简报与契约模板选择
-- [references/roles.md](skills/multi-agent-workflow/references/roles.md)：按内置默认配置生成的角色目录与 `delegate_task` 示例，实际配置用 `--show-roles` 查看
 
 ## 测试
 
@@ -143,6 +143,7 @@ npx skills add nishiki4love/amber-skills --skill multi-agent-workflow
 
 ```sh
 npm test
+npm run lint
 ```
 
 测试只在系统临时目录里建仓库，并屏蔽你的全局 git 配置，不会读写 `~/.config/multi-agent-workflow` 或 `~/.t3`。

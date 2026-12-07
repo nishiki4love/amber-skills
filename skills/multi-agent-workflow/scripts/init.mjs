@@ -73,7 +73,9 @@ export function parseInitArgs(argv) {
     } else if (token === '--sync-roles') {
       args.syncRoles = true;
     } else if (token === '--sync-skill-roles') {
-      args.syncSkillRoles = true;
+      throw new Error(
+        '--sync-skill-roles was removed because static references/roles.md was pruned. Run init.mjs --show-roles to print the effective role catalog.',
+      );
     } else if (token === '--prune-inherited') {
       args.pruneInherited = true;
     } else if (token === '--write') {
@@ -114,8 +116,6 @@ Options:
                                   writes no file. Use this for the catalog inside a project
   --sync-roles                    Regenerate roles.md next to the global team.json
                                   (project configs do not write roles.md)
-  --sync-skill-roles              Regenerate the skill's references/roles.md from the built-in default
-                                  config (only when maintaining the skill itself)
   --prune-inherited [--write]     Project scope: list overlay entries identical to the base config
                                   (for example roles copied from global); --write removes them
   --json                          Print results as JSON
@@ -428,6 +428,14 @@ function applyProjectOverlay(rawConfig, paths, capResult, args) {
       `Merged team config validation failed:\n${validation.errors.map((e) => `  - ${e}`).join('\n')}`,
     );
   }
+  // 检测项目叠加层是否误复制了与基础层完全相同的角色，以机器告警取代冗长文字提醒
+  const pruned = pruneInheritedOverlay(overlay, base.config);
+  const warnings = [...validation.warnings];
+  if (pruned.removedRoles.length > 0) {
+    warnings.push(
+      `Project overlay duplicates inherited role(s) unchanged from ${base.scope}: ${pruned.removedRoles.join(', ')}. Run init.mjs --prune-inherited --write to remove them.`,
+    );
+  }
 
   saveTeamConfigFile(paths.teamFile, overlay);
   const syncedFiles = syncRolesDocs(validation.normalized, paths);
@@ -441,11 +449,10 @@ function applyProjectOverlay(rawConfig, paths, capResult, args) {
     snapshotFile: capResult.sourcePath,
     capabilitiesSource: capResult.source,
     syncedFiles,
-    warnings: validation.warnings,
+    warnings,
     projectRoles,
     roleCount: validation.normalized.roles.length,
   };
-
   if (args.json) {
     console.log(JSON.stringify(result, null, 2));
   } else {
@@ -453,9 +460,9 @@ function applyProjectOverlay(rawConfig, paths, capResult, args) {
       `Wrote project overlay: ${paths.teamFile} (${overlay.roles.length} project roles, ${result.roleCount} effective roles on top of ${base.scope} ${base.path})`,
     );
     console.log(formatRoleDocsNote(paths, syncedFiles));
-    if (validation.warnings.length > 0) {
+    if (warnings.length > 0) {
       console.log('Notes:');
-      validation.warnings.forEach((w) => console.log(`  - ${w}`));
+      warnings.forEach((w) => console.log(`  - ${w}`));
     }
   }
   return result;

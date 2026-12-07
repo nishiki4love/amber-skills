@@ -274,6 +274,23 @@ export function validateTeamConfig(rawConfig, { capabilities = null } = {}) {
     );
   }
 
+  const rawDepth = rawConfig.defaults?.maxDelegationDepth;
+  if (rawDepth !== undefined && (!Number.isInteger(rawDepth) || rawDepth < 1 || rawDepth > 2)) {
+    errors.push(`defaults.maxDelegationDepth "${rawDepth}" must be an integer between 1 and 2.`);
+  }
+  const rawTimeout = rawConfig.defaults?.taskTimeoutMinutes;
+  if (rawTimeout !== undefined && (!Number.isInteger(rawTimeout) || rawTimeout < 1 || rawTimeout > 120)) {
+    errors.push(`defaults.taskTimeoutMinutes "${rawTimeout}" must be an integer between 1 and 120.`);
+  }
+  const rawMaxRounds = rawConfig.defaults?.maxReviewRounds;
+  if (rawMaxRounds !== undefined && (!Number.isInteger(rawMaxRounds) || rawMaxRounds < 1 || rawMaxRounds > 5)) {
+    errors.push(`defaults.maxReviewRounds "${rawMaxRounds}" must be an integer between 1 and 5.`);
+  }
+  const rawMaxHandoffs = rawConfig.defaults?.maxHandoffs;
+  if (rawMaxHandoffs !== undefined && (!Number.isInteger(rawMaxHandoffs) || rawMaxHandoffs < 1 || rawMaxHandoffs > 10)) {
+    errors.push(`defaults.maxHandoffs "${rawMaxHandoffs}" must be an integer between 1 and 10.`);
+  }
+
   const normalized = {
     schemaVersion: 1,
     updatedAt: rawConfig.updatedAt || new Date().toISOString(),
@@ -286,14 +303,10 @@ export function validateTeamConfig(rawConfig, { capabilities = null } = {}) {
     defaults: {
       coordinatorRoleId,
       defaultReviewRoleId,
-      maxDelegationDepth:
-        typeof rawConfig.defaults?.maxDelegationDepth === 'number'
-          ? rawConfig.defaults.maxDelegationDepth
-          : 1,
-      taskTimeoutMinutes:
-        typeof rawConfig.defaults?.taskTimeoutMinutes === 'number'
-          ? rawConfig.defaults.taskTimeoutMinutes
-          : 25,
+      maxDelegationDepth: Number.isInteger(rawDepth) ? rawDepth : 1,
+      taskTimeoutMinutes: Number.isInteger(rawTimeout) ? rawTimeout : 25,
+      ...(Number.isInteger(rawMaxRounds) ? { maxReviewRounds: rawMaxRounds } : {}),
+      ...(Number.isInteger(rawMaxHandoffs) ? { maxHandoffs: rawMaxHandoffs } : {}),
     },
     roles: normalizedRoles,
   };
@@ -415,7 +428,7 @@ export function renderRolesMarkdown(config, meta = {}) {
     '',
     '- Code-writing roles (`permissions: "read-write"`) always use `isolation: "worktree"` and `mode: "async"`; read-only roles use `isolation: "shared"` or `isolation: "worktree"`.',
     '- Every new review or re-review starts a fresh `delegate_task`; never use `t3_thread_send` to have the original implementer review or re-review its own work.',
-    '- Substantive fixes required by review are sent with `t3_thread_send` to the original executor\'s `childThreadId` (per `templates/repair-followup.md`), which keeps committing on the original worktree and branch; append a log line to `STATE.md` in the run directory after dispatch, repair and re-review.',
+    '- Substantive fixes required by review are sent with `t3_thread_send` to the original executor\'s `childThreadId`, which keeps committing on the original worktree and branch; log every dispatch, repair and re-review via `run-state.mjs append`.',
     '- `clientRequestId` uses a semantic unique key, for example `<repo>-<feature>-executor-r1`.',
     '',
   );
@@ -476,6 +489,68 @@ export function renderRolesMarkdown(config, meta = {}) {
   return lines.join('\n');
 }
 
+export const SHARED_PROHIBITIONS = [
+  'Delegation depth limit `Depth <= 1`: never spawn child agents or call `delegate_task`',
+  'Never modify external `SPEC.md` or commit it into Git; stop and report if deviation is required',
+  'Never edit `.env*`, migrations, CI/CD, install/upgrade dependencies, `git push`, merge into main, delete resources or incur costs without explicit user approval',
+];
+
+/** 无磁盘模板时由结构化角色字段直接生成七字段交接契约，减少对非结构化散文模板的依赖。 */
+export function buildStructuredContract(role) {
+  const checklistBlock =
+    role.checklist && role.checklist.length > 0
+      ? role.checklist.map((item) => `- ${item}`).join('\n')
+      : '- Meet every acceptance criterion and project security invariant';
+  const modeLabel =
+    role.kind === 'reviewer'
+      ? 'independent read-only review'
+      : role.permissions === 'read-only'
+        ? 'read-only analysis'
+        : 'read-write implementation, isolated worktree';
+  const extraProhibition =
+    role.permissions === 'read-only'
+      ? '- Read-only only: never modify any repository file (checked by `run-state.mjs guard-after`)'
+      : '- Stay strictly inside Owned Paths; never edit Forbidden Paths';
+  const deliverables =
+    role.kind === 'reviewer'
+      ? [
+          '- Verdict: `PASS` or `CHANGES_REQUESTED`',
+          '- Issues by severity (`[BLOCKER]`/`[MAJOR]`/`[MINOR]`/`[NIT]`) with `file:line` and concrete fix',
+          '- Read-only verification commands run and output summary',
+        ]
+      : role.permissions === 'read-only'
+        ? [
+            '- Direct conclusion with `file:line` evidence and read-only command output',
+            '- Trade-offs, risks and conflict-free lane split (if applicable)',
+          ]
+        : [
+            '- Summary and exact paths of changed files',
+            '- Commands run in this worktree, exit codes and verbatim last 20 lines of test output',
+            '- Branch name, HEAD SHA and open risks/blockers ("None" if none)',
+          ];
+
+  return [
+    `## Handoff Brief (${modeLabel})`,
+    '',
+    `Recipient: \`${role.id}\` / \`<provider>\` / \`<model>\` / \`<options>\``,
+    `Role: \`${role.id}\`: ${role.name} (${modeLabel})`,
+    'Goal: `<one verifiable sentence>`',
+    'Context:',
+    '- Workspace / target: `<repo path, branch, commit or worktree>`',
+    '- Spec / plan: `<external SPEC.md absolute path + sections, or inlined Light Plan>`',
+    '- Owned Paths / focus: `<paths>`',
+    'Done criteria:',
+    checklistBlock,
+    '- Mandatory acceptance command exits `0`',
+    'Prohibitions:',
+    extraProhibition,
+    ...SHARED_PROHIBITIONS.map((item) => `- ${item}`),
+    'Deliverables:',
+    ...deliverables,
+    '',
+  ].join('\n');
+}
+
 export function renderRoleContractContent(role, templatesDir = TEMPLATES_DIR) {
   const baseTemplateName =
     role.contractTemplate && fs.existsSync(path.join(templatesDir, role.contractTemplate))
@@ -487,6 +562,9 @@ export function renderRoleContractContent(role, templatesDir = TEMPLATES_DIR) {
           : 'contract-implementation.md';
 
   const templatePath = path.join(templatesDir, baseTemplateName);
+  if (!fs.existsSync(templatePath)) {
+    return buildStructuredContract(role);
+  }
   const templateText = fs.readFileSync(templatePath, 'utf8');
   const checklistBlock =
     role.checklist && role.checklist.length > 0

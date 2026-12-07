@@ -50,7 +50,7 @@ Run this in your project directory and select your AI tool when prompted. Add `-
 npx skills add nishiki4love/amber-skills --skill multi-agent-workflow
 ```
 
-To install manually, copy the whole `skills/multi-agent-workflow/` folder, keeping `SKILL.md`, `config/`, `references/`, `scripts/` and `templates/`. Put it in `.agents/skills/multi-agent-workflow/` for a project, or `~/.agents/skills/multi-agent-workflow/` for your user.
+To install manually, copy the whole `skills/multi-agent-workflow/` folder, keeping `SKILL.md`, `config/` and `scripts/`. Put it in `.agents/skills/multi-agent-workflow/` for a project, or `~/.agents/skills/multi-agent-workflow/` for your user.
 
 **Requirements**: full orchestration needs T3 Code with `delegate_task` and `orchestrator_capabilities`, plus a shell that can run Node.js. Without them, the skill switches to chat mode and gives you an execution plan and code suggestions to run by hand.
 
@@ -116,10 +116,14 @@ All scripts run from the target project root. `<skill-dir>` is the directory tha
 | `node <skill-dir>/scripts/create-role.mjs --apply - --scaffold-contract` | Add a role to the project overlay and generate its contract template; add `--scope global` for every project |
 | `node <skill-dir>/scripts/create-role.mjs --list` | List every role in the merged team and where it comes from |
 | `node <skill-dir>/scripts/init.mjs --save-capabilities -` | Save an `orchestrator_capabilities` result from stdin as the capabilities snapshot that config validation reads |
+| `node <skill-dir>/scripts/run-state.mjs classify-tier --file <path>...` | Classify process tier (`direct`, `light`, `full`) from touched files and sensitive paths |
+| `node <skill-dir>/scripts/run-state.mjs init --run-id <id> --tier <light\|full>` | Initialize the external run directory, `STATE.md` and `SPEC.md` scaffold |
+| `node <skill-dir>/scripts/run-state.mjs append --state <file> ...` | Append a ledger event with strict enum, guard-order and circuit-breaker checks |
+| `node <skill-dir>/scripts/run-state.mjs guard-before\|guard-after ...` | Compute and verify read-only Git fingerprints (exits 3 on any write without reverting) |
 | `node <skill-dir>/scripts/cleanup-worktrees.mjs --thread-state <file> --worktree <path>` | Dry-run cleanup of merged lanes; T3-managed worktrees need their child session state |
 | `node <skill-dir>/scripts/cleanup-worktrees.mjs --scan` | Read-only scan for leftover `t3/` branches |
 
-Every script supports `--help` and `--json`. Creating the run directory and `STATE.md`, and the read-only fingerprint check, need no script: the AI follows the shell steps in [operations.md](skills/multi-agent-workflow/references/operations.md).
+Every script supports `--help` and `--json`. Run directory setup, `STATE.md` logging, tier classification and read-only guard fingerprints are handled by `run-state.mjs`.
 
 ### Limits
 
@@ -131,7 +135,7 @@ Every script supports `--help` and `--json`. Creating the run directory and `STA
 
 ### Reference Files
 
-[SKILL.md](skills/multi-agent-workflow/SKILL.md) · [operations.md](skills/multi-agent-workflow/references/operations.md) · [guardrails.md](skills/multi-agent-workflow/references/guardrails.md) · [contracts.md](skills/multi-agent-workflow/references/contracts.md) · [roles.md](skills/multi-agent-workflow/references/roles.md)
+[SKILL.md](skills/multi-agent-workflow/SKILL.md)
 
 ## Tests
 
@@ -139,6 +143,7 @@ Tests live in `test/` at the repository root and are not installed with the skil
 
 ```sh
 npm test
+npm run lint
 ```
 
 Tests build repositories only in the system temp directory with your global git config masked, and never read or write `~/.config/multi-agent-workflow` or `~/.t3`.
