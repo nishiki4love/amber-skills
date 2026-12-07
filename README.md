@@ -78,7 +78,7 @@ npx skills add nishiki4love/amber-skills --skill multi-agent-workflow
 | 档位 | 适用范围 | 做法 |
 | --- | --- | --- |
 | 直接完成 | 单个文件、10 行以内 | 协调员自己改完并验证，不建运行目录 |
-| 轻量泳道 | 一条泳道、最多 3 个文件、不触碰公共契约、依赖、构建或 CI 配置、迁移和安全敏感代码 | 方案写进 `STATE.md` 的 Light Plan，不单独起草 `SPEC.md`；你在需求里已经说清改什么并让它直接做，就算批准 |
+| 轻量泳道 | 一条泳道、最多 3 个文件、不触碰公共契约、依赖、构建或 CI 配置、迁移和安全敏感代码 | 方案写进 `STATE.md` 的 Light Plan，不单独起草 `SPEC.md`；你在需求里已经说清改什么并让它直接做，就算批准。默认由协调员自己看 diff、跑门禁，你要求或有拿不准的风险时才派独立审查 |
 | 完整流程 | 其余情况 | 按下面的步骤走 |
 
 轻量泳道一旦超出范围，协调员会停下来补写 `SPEC.md`，等你批准后转入完整流程。
@@ -87,11 +87,11 @@ npx skills add nishiki4love/amber-skills --skill multi-agent-workflow
 
 1. **方案先行**：协调员在仓库外的运行目录起草 `SPEC.md`，写明目标、涉及文件、风险和验证计划，然后暂停等你批准。
 2. **拆分泳道**：获批后按互不重叠的 `Owned Paths` 派发，公共类型、依赖和构建配置先串行合入基线。
-3. **独立审查**：`requiresReview` 角色的交付交给审查角色，每次审查都是全新任务。派发前给审查官能接触的 checkout 记录 git 指纹，收到结论后比对，发现写入就驳回。实质性修复发回原执行者，在原分支交回新 head。
+3. **独立审查**：完整流程里 `requiresReview` 角色的交付，以及碰到核心或安全敏感代码的交付，交给审查角色，每次审查都是全新任务。派发前给审查官能接触的 checkout 记录 git 指纹，收到结论后比对，发现写入就驳回。实质性修复发回原执行者，在原分支交回新 head。
 4. **验收与汇报**：核对实际命令、退出码和测试输出最后 20 行。汇报分为 Done、Waiting / Needs approval、Failed / Blocked 三块。
 5. **合入与回收**：经你同意后合入，再预演、报批并回收泳道 Worktree 与分支。普通合并、变基合入和压缩合并都能识别；T3 管理的 Worktree 要等所属子会话结束并 settle 才会回收。
 
-`SPEC.md` 与 `STATE.md` 都放在 `~/.config/multi-agent-workflow/runs/<repo-name>/<run-id>/`，不会进入 Git 历史。`STATE.md` 是泳道状态和熔断计数的唯一台账。
+`SPEC.md` 与 `STATE.md` 都放在 `~/.config/multi-agent-workflow/runs/<repo-name>/<run-id>/`，不会进入 Git 历史。`STATE.md` 是泳道状态和熔断计数的唯一台账，只追加不改写：每个事件用一条 shell 命令追加一行，泳道的最后一行就是它的当前状态。
 
 ### 安全护栏
 
@@ -133,7 +133,7 @@ npx skills add nishiki4love/amber-skills --skill multi-agent-workflow
 
 - [SKILL.md](skills/multi-agent-workflow/SKILL.md)：核心规则，优先级最高
 - [references/operations.md](skills/multi-agent-workflow/references/operations.md)：配置维护、恢复对账、替补执行者、合入后回收
-- [references/guardrails.md](skills/multi-agent-workflow/references/guardrails.md)：泳道防撞、熔断手册、收件箱格式、审批红线
+- [references/guardrails.md](skills/multi-agent-workflow/references/guardrails.md)：隔离与验收、熔断手册、收件箱格式
 - [references/contracts.md](skills/multi-agent-workflow/references/contracts.md)：七字段交接简报与契约模板选择
 - [references/roles.md](skills/multi-agent-workflow/references/roles.md)：按内置默认配置生成的角色目录与 `delegate_task` 示例，实际配置用 `--show-roles` 查看
 

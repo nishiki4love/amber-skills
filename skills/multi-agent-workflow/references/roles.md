@@ -35,7 +35,7 @@ Before starting a child task for a delegatable role, check these general constra
 
 - Code-writing roles (`permissions: "read-write"`) always use `isolation: "worktree"` and `mode: "async"`; read-only roles use `isolation: "shared"` or `isolation: "worktree"`.
 - Every new review or re-review starts a fresh `delegate_task`; never use `t3_thread_send` to have the original implementer review or re-review its own work.
-- Substantive fixes required by review are sent with `t3_thread_send` to the original executor's `childThreadId` (per `templates/repair-followup.md`), which keeps committing on the original worktree and branch; update `STATE.md` in the run directory after dispatch, repair and re-review.
+- Substantive fixes required by review are sent with `t3_thread_send` to the original executor's `childThreadId` (per `templates/repair-followup.md`), which keeps committing on the original worktree and branch; append a log line to `STATE.md` in the run directory after dispatch, repair and re-review.
 - `clientRequestId` uses a semantic unique key, for example `<repo>-<feature>-executor-r1`.
 
 ### Role `executor` (Parallel Executor: antigravity / gemini-4-neon (thought_level="high"))

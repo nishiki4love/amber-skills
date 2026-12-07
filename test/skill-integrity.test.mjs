@@ -7,6 +7,16 @@ import { describe, test } from 'node:test';
 import { REPO_ROOT, SCRIPTS_DIR, SKILL_DIR, makeTempDir, removeDir } from './helpers.mjs';
 import { loadDefaultTeamConfig, renderRolesMarkdown, validateTeamConfig } from '../skills/multi-agent-workflow/scripts/lib/schema.mjs';
 
+/** 按 GitHub 规则把标题转成锚点：小写，去掉标点，空格换成连字符。 */
+function headingSlugs(file) {
+  const text = fs.readFileSync(file, 'utf8').replace(/```[\s\S]*?```/g, '');
+  return new Set(
+    [...text.matchAll(/^#{1,6} (.+)$/gm)].map((m) =>
+      m[1].trim().toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu, '').replace(/\s/g, '-'),
+    ),
+  );
+}
+
 describe('skill integrity', () => {
   test('references/roles.md matches the built-in default config (run init.mjs --sync-skill-roles)', () => {
     const { normalized } = validateTeamConfig(loadDefaultTeamConfig());
@@ -27,8 +37,11 @@ describe('skill integrity', () => {
       const text = fs.readFileSync(doc, 'utf8');
       for (const [, target] of text.matchAll(/\]\(([^)\s]+)\)/g)) {
         if (/^(https?:|mailto:|#)/.test(target)) continue;
-        const file = target.split('#')[0];
-        if (!fs.existsSync(path.resolve(path.dirname(doc), file))) broken.push(`${path.relative(REPO_ROOT, doc)} -> ${target}`);
+        const [file, anchor] = target.split('#');
+        const resolved = path.resolve(path.dirname(doc), file);
+        if (!fs.existsSync(resolved)) broken.push(`${path.relative(REPO_ROOT, doc)} -> ${target}`);
+        // 指向 Markdown 标题的锚点也要存在，章节改名或重新编号时能及时发现
+        else if (anchor && resolved.endsWith('.md') && !headingSlugs(resolved).has(anchor)) broken.push(`${path.relative(REPO_ROOT, doc)} -> ${target}`);
       }
     }
     assert.deepEqual(broken, []);

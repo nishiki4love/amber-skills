@@ -78,7 +78,7 @@ The models in the built-in config are examples. Run initialization first to bind
 | Tier | Scope | What happens |
 | --- | --- | --- |
 | Direct | One file, no more than 10 lines | The coordinator makes and verifies the change, with no run directory |
-| Light lane | One lane, at most 3 files, no shared contracts, dependencies, build or CI config, migrations or security-sensitive code | The plan goes into the Light Plan section of `STATE.md` instead of a separate `SPEC.md`; a request that names the exact change and says to go ahead counts as approval |
+| Light lane | One lane, at most 3 files, no shared contracts, dependencies, build or CI config, migrations or security-sensitive code | The plan goes into the Light Plan section of `STATE.md` instead of a separate `SPEC.md`; a request that names the exact change and says to go ahead counts as approval. The coordinator checks the diff and runs the gates itself, and dispatches an independent review only when you ask or a risk remains unsettled |
 | Full flow | Everything else | Follows the steps below |
 
 If a light lane outgrows its tier, the coordinator stops, drafts `SPEC.md` and waits for your approval of the full flow.
@@ -87,11 +87,11 @@ If a light lane outgrows its tier, the coordinator stops, drafts `SPEC.md` and w
 
 1. **Plan first**: the coordinator drafts `SPEC.md` in a run directory outside the repository, covering the goal, files involved, risks and verification plan, then pauses for your approval.
 2. **Split lanes**: once approved, work is dispatched by non-overlapping `Owned Paths`. Shared types, dependencies and build config are merged into the baseline serially first.
-3. **Independent review**: deliveries from `requiresReview` roles go to the review role, and every review is a fresh task. Every checkout the reviewer can reach gets a git fingerprint before dispatch that is compared afterwards; any write rejects the review. Substantive fixes go back to the original executor, which returns a new head on the original branch.
+3. **Independent review**: in the full flow, deliveries from `requiresReview` roles, and any delivery touching core or security-sensitive code, go to the review role, and every review is a fresh task. Every checkout the reviewer can reach gets a git fingerprint before dispatch that is compared afterwards; any write rejects the review. Substantive fixes go back to the original executor, which returns a new head on the original branch.
 4. **Acceptance and reporting**: actual commands, exit codes and the last 20 lines of test output are checked. Reports are split into Done, Waiting / Needs approval, and Failed / Blocked.
 5. **Merge and cleanup**: merge with your consent, then dry-run, request approval and reclaim the lane worktrees and branches. Merge, rebase and squash merges are all recognized, and a T3-managed worktree is reclaimed only after its child session has finished and been settled.
 
-`SPEC.md` and `STATE.md` live in `~/.config/multi-agent-workflow/runs/<repo-name>/<run-id>/` and never enter Git history. `STATE.md` is the single ledger for lane status and circuit-breaker counters.
+`SPEC.md` and `STATE.md` live in `~/.config/multi-agent-workflow/runs/<repo-name>/<run-id>/` and never enter Git history. `STATE.md` is the single ledger for lane status and circuit-breaker counters. It is append-only: each event is one line added by a shell command, and a lane's last line is its current state.
 
 ### Guardrails
 

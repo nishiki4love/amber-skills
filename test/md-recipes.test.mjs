@@ -83,8 +83,50 @@ describe('run directory recipe', () => {
     assert.deepEqual(placeholders, documented);
     for (const name of documented) assert.match(OPERATIONS, new RegExp(`\`${name}\``), `operations.md does not explain ${name}`);
     assert.match(TEMPLATE, /<!-- light-only:start -->[\s\S]*## Light Plan[\s\S]*<!-- light-only:end -->/);
-    assert.match(TEMPLATE, /^## Lanes$/m);
-    assert.match(TEMPLATE, /^## Read-Only Guards$/m);
+    // 台账只追加：Log 必须是最后一节，追加的行才会落在它下面
+    const headings = [...TEMPLATE.matchAll(/^## (.+)$/gm)].map((m) => m[1]);
+    assert.equal(headings.at(-1), 'Log');
+    assert.ok(TEMPLATE.endsWith('\n\n'), 'template must end with a blank line so appended lines start fresh');
+  });
+});
+
+describe('append and recovery recipes', () => {
+  let root;
+  beforeEach(() => {
+    root = makeTempDir();
+  });
+  afterEach(() => removeDir(root));
+
+  // 用文档里的追加命令写日志，再用恢复命令找出未完成的泳道
+  const append = (runDir, lane, event, kv, note = '') =>
+    sh(
+      shellBlock('Appending to STATE.md')
+        .replace('<run_dir>', runDir)
+        .replace('<lane>', lane)
+        .replace('<event>', event)
+        .replace('<key=value ...>', kv)
+        .replace('<note>', note),
+      root,
+    );
+
+  test('the last status line per lane decides which lanes are unfinished', () => {
+    const runDir = path.join(root, 'run');
+    fs.mkdirSync(runDir);
+    fs.writeFileSync(path.join(runDir, 'STATE.md'), TEMPLATE);
+    append(runDir, 'api', 'dispatched', 'status=Running task=t1 round=0 handoffs=1 worktree=/w/api branch=t3/api', '[api](https://x)');
+    append(runDir, 'ui', 'dispatched', 'status=Running task=t2 round=0 handoffs=1', '');
+    append(runDir, 'api', 'guard-before', 'label=api-reviewer-r1 fp=abc', '');
+    append(runDir, 'api', 'review-fail', 'status=Repairing task=t3 head=aaa round=1 handoffs=2', 'two blockers');
+    append(runDir, 'ui', 'merged', 'status=Merged head=bbb round=1 handoffs=2', '');
+    append(runDir, 'ui', 'reclaimed', 'status=Reclaimed round=1 handoffs=2', '');
+    append(runDir, '-', 'approval', '', 'merge api into main');
+
+    const out = sh(shellBlock('Recovery and Reconciliation'), root, { run_dir: runDir });
+    const lines = out.trim().split('\n');
+    assert.equal(lines.length, 1, out);
+    assert.match(lines[0], /^api \| status=Repairing .*round=1 handoffs=2$/);
+    // 每行都带时间戳，追加没有破坏文件结构
+    assert.match(fs.readFileSync(path.join(runDir, 'STATE.md'), 'utf8'), /\n## Log\n[\s\S]*\n- \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} \| api \| dispatched \|/);
   });
 });
 
