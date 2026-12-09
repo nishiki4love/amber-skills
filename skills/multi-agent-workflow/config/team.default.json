@@ -47,7 +47,7 @@
       "reasoningPolicy": "Default high; raise to xhigh/max for hard splits.",
       "contractTemplate": null,
       "checklist": [
-        "Classify tier via run-state.mjs classify-tier and pause for approval before full-flow writes",
+        "Classify tier via run-state.mjs classify-tier; after writing SPEC.md, dispatch without waiting for approval",
         "Run guard-before/guard-after around every read-only dispatch",
         "Sync landed SPEC changes into docs and UI copy after acceptance"
       ]

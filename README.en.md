@@ -16,7 +16,7 @@ Each skill lives in its own directory under `skills/` and can be installed on it
 
 ## Multi-Agent Workflow
 
-**The current session acts as coordinator: it writes a plan for your approval, splits the work into non-overlapping lanes, has different models implement them in parallel, and sends each delivery to an independent reviewer.**
+**The current session acts as coordinator: it writes a plan, then immediately splits the work into non-overlapping lanes, has different models implement them in parallel, and sends each delivery to an independent reviewer.**
 
 It activates only for team configuration or when you explicitly ask for T3 team collaboration. Solo implementation, ordinary code review and general progress questions are handled as usual.
 
@@ -25,7 +25,7 @@ It activates only for team configuration or when you explicitly ask for T3 team 
 | Scenario | Ask the AI to |
 | --- | --- |
 | First-time team setup | Read the Providers and models available on this machine, and bind models and fallback chains for the coordinator, executor and reviewer |
-| Medium to large features | Draft `SPEC.md`, then after approval split lanes by file scope and run several executors in parallel in isolated worktrees |
+| Medium to large features | Draft `SPEC.md`, then split lanes right away by file scope and run several executors in parallel in isolated worktrees |
 | Write-review separation | Have another model review read-only in a fresh context, for up to 3 rounds, with fixes sent back to the original executor |
 | Resuming after an interruption | After context compaction or a session switch, reconcile `STATE.md` with the actual Git state before continuing |
 | Post-merge cleanup | Dry-run and reclaim merged lane worktrees and branches, with your approval before anything runs |
@@ -78,15 +78,15 @@ The models in the built-in config are examples. Run initialization first to bind
 | Tier | Scope | What happens |
 | --- | --- | --- |
 | Direct | One file, no more than 10 lines | The coordinator makes and verifies the change, with no run directory |
-| Light lane | One lane, at most 3 files, no shared contracts, dependencies, build or CI config, migrations or security-sensitive code | The plan goes into the Light Plan section of `STATE.md` instead of a separate `SPEC.md`; a request that names the exact change and says to go ahead counts as approval. The coordinator checks the diff and runs the gates itself, and dispatches an independent review only when you ask or a risk remains unsettled |
+| Light lane | One lane, at most 3 files, no shared contracts, dependencies, build or CI config, migrations or security-sensitive code | The plan goes into the Light Plan section of `STATE.md` instead of a separate `SPEC.md`, and work starts as soon as it is written. The coordinator checks the diff and runs the gates itself, and dispatches an independent review only when you ask or a risk remains unsettled |
 | Full flow | Everything else | Follows the steps below |
 
-If a light lane outgrows its tier, the coordinator stops, drafts `SPEC.md` and waits for your approval of the full flow.
+If a light lane outgrows its tier, the coordinator drafts `SPEC.md` and moves straight into the full flow.
 
 ### A Full Run
 
-1. **Plan first**: the coordinator drafts `SPEC.md` in a run directory outside the repository, covering the goal, files involved, risks and verification plan, then pauses for your approval.
-2. **Split lanes**: once approved, work is dispatched by non-overlapping `Owned Paths`. Shared types, dependencies and build config are merged into the baseline serially first.
+1. **Plan first**: the coordinator drafts `SPEC.md` in a run directory outside the repository, covering the goal, files involved, risks and verification plan, then moves on without waiting for your approval.
+2. **Split lanes**: work is dispatched by non-overlapping `Owned Paths`. Shared types, dependencies and build config are merged into the baseline serially first.
 3. **Independent review**: in the full flow, deliveries from `requiresReview` roles, and any delivery touching core or security-sensitive code, go to the review role, and every review is a fresh task. Every checkout the reviewer can reach gets a git fingerprint before dispatch that is compared afterwards; any write rejects the review. Substantive fixes go back to the original executor, which returns a new head on the original branch.
 4. **Acceptance and reporting**: actual commands, exit codes and the last 20 lines of test output are checked. Reports are split into Done, Waiting / Needs approval, and Failed / Blocked.
 5. **Merge and cleanup**: merge with your consent, then dry-run, request approval and reclaim the lane worktrees and branches. Merge, rebase and squash merges are all recognized, and a T3-managed worktree is reclaimed only after its child session has finished and been settled.
