@@ -200,7 +200,7 @@ export function initRunState({
   const createdAt = formatLocalTimestamp(now);
   const specStatus =
     tier === 'full'
-      ? `\`${specFile}\` (approval status: pending)`
+      ? `\`${specFile}\``
       : 'not used (light lane; see Light Plan below)';
 
   const lines = [
@@ -225,7 +225,6 @@ export function initRunState({
       '- Goal: <one sentence>',
       '- Files: <at most 3 paths>',
       '- Done criteria and verification: <commands and checks>',
-      '- Approval: pending',
       '',
     );
   }
@@ -247,7 +246,6 @@ export function initRunState({
       '',
       `- Repository: \`${ctx.repoName}\` (external file; never commit into Git)`,
       `- Merge target branch: \`${baseBranch}\``,
-      '- Approval status: pending',
       '',
       '## Goal',
       '',
