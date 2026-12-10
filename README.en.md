@@ -18,6 +18,8 @@ Each skill lives in its own directory under `skills/` and can be installed on it
 
 **The current session acts as coordinator: it writes a plan, then immediately splits the work into non-overlapping lanes, has different models implement them in parallel, and sends each delivery to an independent reviewer.**
 
+![Multi-Agent Workflow](./assets/multi-agent-workflow.jpg)
+
 It activates only for team configuration or when you explicitly ask for T3 team collaboration. Solo implementation, ordinary code review and general progress questions are handled as usual.
 
 ### When to Use It
